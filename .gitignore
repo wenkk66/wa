@@ -10,3 +10,6 @@ coverage/
 .tmp-app-api/
 .wrangler/
 .wrangler.deploy.json
+.wrangler.secrets.env
+.wrangler.secrets.json
+
