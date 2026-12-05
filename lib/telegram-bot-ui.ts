@@ -192,13 +192,132 @@ export function guessMimeFromFilename(filename: string): string {
   return 'application/octet-stream';
 }
 
-async function callTelegramApi(token: string, method: string, body: Record<string, unknown>) {
-  const resp = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  return resp.ok;
+export function normalizeBotToken(raw?: string): string {
+  if (!raw) return '';
+  return raw.trim().replace(/^bot(?=\d+:)/i, '');
+}
+
+async function callTelegramApi(
+  token: string,
+  method: string,
+  body: Record<string, unknown>
+): Promise<{ ok: boolean; description?: string }> {
+  const cleanToken = normalizeBotToken(token);
+  try {
+    const resp = await fetch(`https://api.telegram.org/bot${cleanToken}/${method}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const json = (await resp.json().catch(() => ({}))) as {
+      ok?: boolean;
+      description?: string;
+    };
+    if (!resp.ok || !json.ok) {
+      console.error('[telegram-api]', method, resp.status, json.description || 'unknown error');
+      return { ok: false, description: json.description || `HTTP ${resp.status}` };
+    }
+    return { ok: true };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'network error';
+    console.error('[telegram-api]', method, msg);
+    return { ok: false, description: msg };
+  }
+}
+
+export async function fetchTelegramWebhookDiagnostic(
+  rawToken: string,
+  expectedUrl: string
+): Promise<{
+  tokenValid: boolean;
+  bound: boolean;
+  urlMatches: boolean;
+  boundUrl: string | null;
+  expectedUrl: string;
+  pendingUpdateCount: number;
+  allowedUpdates: string[];
+  lastErrorMessage: string | null;
+  diagnosticMessage: string;
+}> {
+  const token = normalizeBotToken(rawToken);
+  try {
+    const resp = await fetch(`https://api.telegram.org/bot${token}/getWebhookInfo`, {
+      method: 'GET',
+    });
+    const data = (await resp.json().catch(() => ({}))) as {
+      ok?: boolean;
+      description?: string;
+      result?: {
+        url?: string;
+        pending_update_count?: number;
+        last_error_message?: string;
+        allowed_updates?: string[];
+      };
+    };
+
+    if (!resp.ok || !data.ok || !data.result) {
+      return {
+        tokenValid: false,
+        bound: false,
+        urlMatches: false,
+        boundUrl: null,
+        expectedUrl,
+        pendingUpdateCount: 0,
+        allowedUpdates: [],
+        lastErrorMessage: data.description || `HTTP ${resp.status}`,
+        diagnosticMessage: `TELEGRAM_BOT_TOKEN 无效或被拒绝（${data.description || resp.status}），请检查 @BotFather 提供的令牌是否正确。`,
+      };
+    }
+
+    const boundUrl = data.result.url || '';
+    const bound = Boolean(boundUrl);
+    const urlMatches = boundUrl === expectedUrl;
+    const pendingUpdateCount = data.result.pending_update_count ?? 0;
+    const lastErrorMessage = data.result.last_error_message || null;
+    const allowedUpdates = data.result.allowed_updates || [];
+
+    let diagnosticMessage = '';
+    if (!bound) {
+      diagnosticMessage = `尚未绑定 Telegram Webhook！请调用 setWebhook 将地址设为：${expectedUrl}`;
+    } else if (!urlMatches) {
+      diagnosticMessage = `当前 Webhook 绑定到了旧地址（${boundUrl}），与本网站不一致，请重新绑定为：${expectedUrl}`;
+    } else if (lastErrorMessage && lastErrorMessage.includes('401')) {
+      diagnosticMessage =
+        'Webhook 校验密钥不匹配（401）：绑定 setWebhook 时的 secret_token 与当前环境变量 TELEGRAM_WEBHOOK_SECRET 不一致，请重新绑定一次。';
+    } else if (lastErrorMessage) {
+      diagnosticMessage = `Telegram 最近一次推送报错：${lastErrorMessage}`;
+    } else if (allowedUpdates.length > 0 && !allowedUpdates.includes('callback_query')) {
+      diagnosticMessage =
+        'Webhook 已连通，但 allowed_updates 缺少 callback_query，请重新绑定一次以启用帖子按钮。';
+    } else {
+      diagnosticMessage =
+        'Webhook 已成功绑定且连通正常！若 Bot 仍无回复，请核对 TELEGRAM_ADMIN_IDS 是否为你本人的纯数字 Telegram ID，并在 Bot 对话框发送 /start。';
+    }
+
+    return {
+      tokenValid: true,
+      bound,
+      urlMatches,
+      boundUrl: boundUrl || null,
+      expectedUrl,
+      pendingUpdateCount,
+      allowedUpdates,
+      lastErrorMessage,
+      diagnosticMessage,
+    };
+  } catch (err) {
+    return {
+      tokenValid: false,
+      bound: false,
+      urlMatches: false,
+      boundUrl: null,
+      expectedUrl,
+      pendingUpdateCount: 0,
+      allowedUpdates: [],
+      lastErrorMessage: err instanceof Error ? err.message : '请求 Telegram API 失败',
+      diagnosticMessage: '无法连接 Telegram API 检测 Webhook 状态，请稍后重试。',
+    };
+  }
 }
 
 export async function sendBotMessage(
@@ -825,7 +944,8 @@ export async function handleTelegramWebhookUpdate(params: {
   }
 
   if (msg.text) {
-    const cmd = msg.text.trim();
+    const rawCmd = msg.text.trim();
+    const cmd = rawCmd.replace(/^(\/[a-zA-Z0-9_]+)@[a-zA-Z0-9_]+/, '$1');
 
     if (msg.reply_to_message && !cmd.startsWith('/')) {
       const repliedKey = extractKeyFromReplyMessage(
@@ -865,13 +985,22 @@ export async function handleTelegramWebhookUpdate(params: {
     if (cmd === '/start' || cmd === '/menu' || cmd === '/help' || cmd === '❓ 使用帮助') {
       await registerBotCommands(botToken);
       const home = buildHomePanel(siteOrigin, adapter.storageLabel);
-      await sendBotMessage(botToken, msg.chat.id, home.text, {
+      const firstSend = await sendBotMessage(botToken, msg.chat.id, home.text, {
         replyToMessageId: msg.message_id,
         replyMarkup: ADMIN_REPLY_KEYBOARD,
       });
-      await sendBotMessage(botToken, msg.chat.id, '⚡ 快捷操作入口：', {
+      const secondSend = await sendBotMessage(botToken, msg.chat.id, '⚡ 快捷操作入口：', {
         replyMarkup: { inline_keyboard: home.inlineKeyboard },
       });
+      if (!firstSend.ok || !secondSend.ok) {
+        return {
+          status: 502,
+          body: {
+            ok: false,
+            error: firstSend.description || secondSend.description || 'Telegram sendMessage failed',
+          },
+        };
+      }
       return { status: 200, body: { ok: true } };
     }
 
@@ -1018,8 +1147,9 @@ export async function handleTelegramWebhookUpdate(params: {
     contentType = attachment.mime_type || guessMimeFromFilename(originalFilename);
   }
 
+  const cleanToken = normalizeBotToken(botToken);
   const getFileResp = await fetch(
-    `https://api.telegram.org/bot${botToken}/getFile?file_id=${encodeURIComponent(fileId)}`
+    `https://api.telegram.org/bot${cleanToken}/getFile?file_id=${encodeURIComponent(fileId)}`
   );
   const getFileJson = (await getFileResp.json()) as {
     ok: boolean;
@@ -1034,7 +1164,7 @@ export async function handleTelegramWebhookUpdate(params: {
     return { status: 502, body: { ok: false, error: 'Telegram getFile failed' } };
   }
 
-  const fileResp = await fetch(`https://api.telegram.org/file/bot${botToken}/${remotePath}`);
+  const fileResp = await fetch(`https://api.telegram.org/file/bot${cleanToken}/${remotePath}`);
   if (!fileResp.ok) {
     await sendBotMessage(botToken, msg.chat.id, '下载 Telegram 文件内容失败。', {
       replyToMessageId: msg.message_id,

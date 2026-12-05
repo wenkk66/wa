@@ -14,35 +14,50 @@ import {
   updateStoredMediaMeta,
 } from '../../_shared';
 import {
+  fetchTelegramWebhookDiagnostic,
   handleTelegramWebhookUpdate,
+  normalizeBotToken,
   type BotStorageAdapter,
   type TelegramUpdate,
 } from '../../../lib/telegram-bot-ui';
 
-export const onRequestGet: PagesFunction = async ({ env }) => {
+export const onRequestGet: PagesFunction = async ({ request, env }) => {
   const backend = getStorageBackend(env);
+  const botToken = normalizeBotToken(env.TELEGRAM_BOT_TOKEN);
   const missing: string[] = [];
   if (!backend) missing.push('MEDIA_KV 或 MEDIA_BUCKET 存储绑定');
-  if (!env.TELEGRAM_BOT_TOKEN?.trim()) missing.push('TELEGRAM_BOT_TOKEN');
+  if (!botToken) missing.push('TELEGRAM_BOT_TOKEN');
   if (!env.TELEGRAM_WEBHOOK_SECRET?.trim()) missing.push('TELEGRAM_WEBHOOK_SECRET');
   if (parseAdminIds(env.TELEGRAM_ADMIN_IDS).size === 0) missing.push('TELEGRAM_ADMIN_IDS');
 
+  if (missing.length > 0) {
+    return Response.json({
+      ok: false,
+      endpoint: 'telegram-webhook',
+      storage: backend || 'none',
+      configured: false,
+      missing,
+      message: `接口已连通，但尚缺少配置：${missing.join('、')}`,
+    });
+  }
+
+  const expectedUrl = `${new URL(request.url).origin}/api/telegram/webhook`;
+  const webhook = await fetchTelegramWebhookDiagnostic(botToken, expectedUrl);
+
   return Response.json({
-    ok: missing.length === 0,
+    ok: webhook.tokenValid && webhook.bound && webhook.urlMatches && !webhook.lastErrorMessage,
     endpoint: 'telegram-webhook',
     storage: backend || 'none',
-    configured: missing.length === 0,
-    missing,
-    message:
-      missing.length === 0
-        ? 'Webhook 接口已就绪，请在 Telegram 发送 /start 或 /menu 呼出管理员键盘菜单。'
-        : `接口已连通，但尚缺少配置：${missing.join('、')}`,
+    configured: true,
+    missing: [],
+    webhook,
+    message: webhook.diagnosticMessage,
   });
 };
 
 export const onRequestPost: PagesFunction = async ({ request, env }) => {
   const backend = getStorageBackend(env);
-  const botToken = env.TELEGRAM_BOT_TOKEN?.trim();
+  const botToken = normalizeBotToken(env.TELEGRAM_BOT_TOKEN);
   const webhookSecret = env.TELEGRAM_WEBHOOK_SECRET?.trim();
   const adminIds = parseAdminIds(env.TELEGRAM_ADMIN_IDS);
 
