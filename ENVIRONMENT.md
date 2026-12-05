@@ -62,15 +62,19 @@ curl -X POST "https://api.telegram.org/bot<你的TELEGRAM_BOT_TOKEN>/setWebhook"
   -d '{
     "url": "https://<你的Cloudflare域名>/api/telegram/webhook",
     "secret_token": "<你的TELEGRAM_WEBHOOK_SECRET>",
-    "allowed_updates": ["message"]
+    "allowed_updates": ["message", "callback_query"]
   }'
 ```
 
 ---
 
-## 五、Telegram Bot 管理员指令
+## 五、Telegram Bot 管理员功能与指令
 
-- **直接发送图片或文件**：自动保存至存储空间并在网站展示（附言中的 `#分类名` 会自动作为分类标签）。
-- **`/list`**：查看最近上传的 10 个文件及其 `Key`。
-- **`/delete <key>`**：删除指定文件。
-- **`/help`**：查看指令说明。
+- **`/start` 或 `/menu`**：呼出底部常驻管理键盘菜单（媒体列表、仅看图片、仅看文件、分类筛选、存储统计、使用帮助）与快捷按钮面板。
+- **直接发送图片或文件**：自动保存至存储空间并在网站展示（附言中的 `#分类名` 会自动作为分类标签），并回复带「在线预览 / 原文件下载 / 修改分类 / 删除帖子」按钮的帖子卡片。
+- **回复帖子卡片**：直接引用回复 Bot 发出的帖子卡片并输入 `新标题 #新分类`，可快速改名或更换标签。
+- **`/list`、`/images`、`/files`、`/categories`、`/stats`**：分页浏览、筛选分类或查看存储统计。
+- **`/search <关键词>`**：按标题、文件名或分类搜索帖子。
+- **`/delete <key>`**：直接删除指定文件。
+- **`/hide`**：收起底部管理键盘菜单。
+

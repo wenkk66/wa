@@ -325,6 +325,29 @@ export async function deleteMediaObject(key: string): Promise<boolean> {
   }
 }
 
+export async function updateMediaMeta(
+  key: string,
+  patch: { title?: string; category?: string; caption?: string }
+): Promise<MediaItem | null> {
+  if (!isValidObjectKey(key)) return null;
+  await ensureSeeded();
+  try {
+    const metaPath = resolveConfinedPath(META_DIR, `${key}.json`);
+    const raw = await fs.readFile(metaPath, 'utf8');
+    const current = JSON.parse(raw) as StoredMeta;
+    const nextMeta: StoredMeta = {
+      ...current,
+      ...(patch.title !== undefined ? { title: patch.title } : {}),
+      ...(patch.category !== undefined ? { category: patch.category } : {}),
+      ...(patch.caption !== undefined ? { caption: patch.caption } : {}),
+    };
+    await fs.writeFile(metaPath, JSON.stringify(nextMeta, null, 2), 'utf8');
+    return toMediaItem(nextMeta);
+  } catch {
+    return null;
+  }
+}
+
 export function timingSafeEqualStr(a: string, b: string): boolean {
   const bufA = Buffer.from(a, 'utf8');
   const bufB = Buffer.from(b, 'utf8');

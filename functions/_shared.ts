@@ -273,6 +273,89 @@ export async function deleteStoredMedia(env: Env, key: string): Promise<void> {
   }
 }
 
+export async function getStoredMediaItem(
+  env: Env,
+  key: string
+): Promise<NormalizedMediaItem | null> {
+  if (!isValidObjectKey(key)) return null;
+  if (env.MEDIA_BUCKET) {
+    const obj = await env.MEDIA_BUCKET.head(key);
+    if (!obj) return null;
+    return mapR2ObjectToMediaItem(obj);
+  }
+  if (env.MEDIA_KV) {
+    const res = await env.MEDIA_KV.getWithMetadata<Record<string, string>>(key, {
+      type: 'arrayBuffer',
+    });
+    if (!res.value) return null;
+    const meta = res.metadata || {};
+    return buildMediaItem(
+      key,
+      meta,
+      res.value.byteLength,
+      meta.contentType || 'application/octet-stream',
+      meta.uploadedAt || new Date().toISOString()
+    );
+  }
+  return null;
+}
+
+export async function updateStoredMediaMeta(
+  env: Env,
+  key: string,
+  patch: { title?: string; category?: string; caption?: string }
+): Promise<NormalizedMediaItem | null> {
+  if (!isValidObjectKey(key)) return null;
+
+  if (env.MEDIA_BUCKET) {
+    const obj = await env.MEDIA_BUCKET.get(key);
+    if (!obj) return null;
+    const currentMeta = obj.customMetadata || {};
+    const nextMeta: Record<string, string> = {
+      ...currentMeta,
+      ...(patch.title !== undefined ? { title: patch.title } : {}),
+      ...(patch.category !== undefined ? { category: patch.category } : {}),
+      ...(patch.caption !== undefined ? { caption: patch.caption } : {}),
+    };
+    const bytes = await obj.arrayBuffer();
+    await env.MEDIA_BUCKET.put(key, bytes, {
+      httpMetadata: obj.httpMetadata,
+      customMetadata: nextMeta,
+    });
+    return buildMediaItem(
+      key,
+      nextMeta,
+      bytes.byteLength,
+      obj.httpMetadata?.contentType || nextMeta.contentType || 'application/octet-stream',
+      obj.uploaded.toISOString()
+    );
+  }
+
+  if (env.MEDIA_KV) {
+    const res = await env.MEDIA_KV.getWithMetadata<Record<string, string>>(key, {
+      type: 'arrayBuffer',
+    });
+    if (!res.value) return null;
+    const currentMeta = res.metadata || {};
+    const nextMeta: Record<string, string> = {
+      ...currentMeta,
+      ...(patch.title !== undefined ? { title: patch.title } : {}),
+      ...(patch.category !== undefined ? { category: patch.category } : {}),
+      ...(patch.caption !== undefined ? { caption: patch.caption } : {}),
+    };
+    await env.MEDIA_KV.put(key, res.value, { metadata: nextMeta });
+    return buildMediaItem(
+      key,
+      nextMeta,
+      res.value.byteLength,
+      nextMeta.contentType || 'application/octet-stream',
+      nextMeta.uploadedAt || new Date().toISOString()
+    );
+  }
+
+  return null;
+}
+
 async function readSystemJson<T>(env: Env, key: string): Promise<T | null> {
   if (env.MEDIA_BUCKET) {
     const obj = await env.MEDIA_BUCKET.get(key);

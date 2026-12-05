@@ -107,6 +107,11 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
             setTotalBytes(
               data.totalBytes ?? data.items.reduce((acc, item) => acc + item.size, 0)
             );
+            const targetKey = new URLSearchParams(window.location.search).get('item');
+            if (targetKey) {
+              const matched = data.items.find((it) => it.key === targetKey);
+              if (matched) setLightboxItem(matched);
+            }
           }
         }
       } catch {
