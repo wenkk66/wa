@@ -4,14 +4,15 @@
 @layer base {
   html {
     scroll-behavior: smooth;
-    background-color: #fafafa;
-    color: #09090b;
+    background-color: #050505;
+    color: #fafafa;
   }
 
   body {
     font-family: "Plus Jakarta Sans", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    letter-spacing: 0.01em;
   }
 }
 

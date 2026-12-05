@@ -5,11 +5,15 @@ import Image from 'next/image';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Check,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Download,
   FileText,
   FolderArchive,
   Image as ImageIcon,
+  LayoutGrid,
+  List,
   Maximize2,
   RefreshCw,
   Search,
@@ -23,6 +27,7 @@ interface GalleryClientProps {
 }
 
 type FilterType = 'all' | 'image' | 'file';
+type ViewMode = 'gallery' | 'index';
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
@@ -57,6 +62,7 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
   const [totalBytes, setTotalBytes] = useState<number>(initialTotalBytes);
   const [filterType, setFilterType] = useState<FilterType>('all');
   const [activeCategory, setActiveCategory] = useState<string>('全部');
+  const [viewMode, setViewMode] = useState<ViewMode>('gallery');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [hasLoadedEdge, setHasLoadedEdge] = useState<boolean>(initialItems.length > 0);
@@ -118,17 +124,6 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
     };
   }, []);
 
-  useEffect(() => {
-    if (!lightboxItem) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setLightboxItem(null);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [lightboxItem]);
-
   const categories = useMemo(() => {
     const unique = new Set<string>();
     for (const item of items) {
@@ -152,6 +147,35 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
     });
   }, [items, filterType, activeCategory, searchQuery]);
 
+  const lightboxIndex = useMemo(() => {
+    if (!lightboxItem) return -1;
+    return filteredItems.findIndex((it) => it.key === lightboxItem.key);
+  }, [filteredItems, lightboxItem]);
+
+  const goLightbox = useCallback(
+    (delta: number) => {
+      if (filteredItems.length === 0 || lightboxIndex < 0) return;
+      const nextIdx = (lightboxIndex + delta + filteredItems.length) % filteredItems.length;
+      setLightboxItem(filteredItems[nextIdx]);
+    },
+    [filteredItems, lightboxIndex]
+  );
+
+  useEffect(() => {
+    if (!lightboxItem) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setLightboxItem(null);
+      } else if (e.key === 'ArrowRight') {
+        goLightbox(1);
+      } else if (e.key === 'ArrowLeft') {
+        goLightbox(-1);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxItem, goLightbox]);
+
   const handleCopyShareLink = async (item: MediaItem) => {
     try {
       const fullUrl = `${window.location.origin}${item.downloadUrl}`;
@@ -163,34 +187,85 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
     }
   };
 
+  const leadItem =
+    viewMode === 'gallery' && filteredItems.length > 0 ? filteredItems[0] : null;
+  const gridItems = leadItem ? filteredItems.slice(1) : filteredItems;
+
   return (
-    <div id="top" className="min-h-screen flex flex-col bg-[#FAFAFA] text-zinc-950">
-      <main className="flex-1 max-w-[1360px] w-full mx-auto px-6 lg:px-10 py-10">
-        {/* Clean Gallery Header & Controls (No Sticky Top Banner) */}
-        <section aria-label="归档筛选与检索" className="pb-8 border-b border-zinc-200">
-          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+    <div id="top" className="min-h-screen flex flex-col bg-[#050505] text-zinc-50">
+      <main className="flex-1 max-w-[1380px] w-full mx-auto px-5 sm:px-8 lg:px-12 pt-8 pb-16">
+        {/* Non-Sticky Editorial Masthead */}
+        <section
+          aria-label="画廊标题与控制栏"
+          className="pb-7 border-b border-zinc-800/80 flex flex-col gap-6"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <div>
+              <p className="text-xs text-zinc-400 font-mono-data tracking-wide">
+                公开影像馆藏 · {items.length} 件文件 · {formatBytes(totalBytes)}
+              </p>
               <h1
-                className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-zinc-950"
+                className="mt-2 font-serif-editorial text-3xl sm:text-4xl font-semibold tracking-tight text-zinc-50"
                 style={{ textWrap: 'balance' }}
               >
                 光影归档
               </h1>
-              <p className="mt-2 text-xs text-zinc-500 font-mono-data">
-                共 {items.length} 项文件 · 总体积 {formatBytes(totalBytes)} · 点击任意图片查看大图或下载原文件
-              </p>
             </div>
 
+            <div className="flex items-center gap-2.5 self-start sm:self-end">
+              {/* View Mode Segmented Switch */}
+              <div className="flex items-center gap-1 p-1 bg-zinc-900 border border-zinc-800 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('gallery')}
+                  aria-label="画廊视图"
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    viewMode === 'gallery'
+                      ? 'bg-zinc-800 text-zinc-50'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <span>画廊</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('index')}
+                  aria-label="清单视图"
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    viewMode === 'index'
+                      ? 'bg-zinc-800 text-zinc-50'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  <List className="w-3.5 h-3.5" />
+                  <span>清单</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void fetchMedia()}
+                disabled={isRefreshing}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-zinc-950 bg-[#F2B705] hover:bg-[#fbbf24] rounded-xl transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F2B705]"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+                <span>{isRefreshing ? '同步中' : '刷新归档'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Filter & Search Toolbar */}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="flex flex-wrap items-center gap-3">
-              {/* Type tabs */}
-              <div className="flex items-center gap-1 p-1 bg-zinc-200/70 rounded-xl">
+              <div className="flex items-center gap-1 p-1 bg-zinc-900 border border-zinc-800 rounded-xl">
                 <button
                   type="button"
                   onClick={() => setFilterType('all')}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  className={`px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     filterType === 'all'
-                      ? 'bg-white text-zinc-950 shadow-xs'
-                      : 'text-zinc-600 hover:text-zinc-950'
+                      ? 'bg-zinc-800 text-zinc-50'
+                      : 'text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
                   全部
@@ -198,29 +273,29 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
                 <button
                   type="button"
                   onClick={() => setFilterType('image')}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  className={`px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     filterType === 'image'
-                      ? 'bg-white text-zinc-950 shadow-xs'
-                      : 'text-zinc-600 hover:text-zinc-950'
+                      ? 'bg-zinc-800 text-zinc-50'
+                      : 'text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
-                  影像
+                  高清影像
                 </button>
                 <button
                   type="button"
                   onClick={() => setFilterType('file')}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  className={`px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     filterType === 'file'
-                      ? 'bg-white text-zinc-950 shadow-xs'
-                      : 'text-zinc-600 hover:text-zinc-950'
+                      ? 'bg-zinc-800 text-zinc-50'
+                      : 'text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
-                  文件
+                  文档附件
                 </button>
               </div>
 
               {categories.length > 2 && (
-                <div className="flex flex-wrap items-center gap-1 p-1 bg-zinc-200/70 rounded-xl">
+                <div className="flex flex-wrap items-center gap-1.5">
                   {categories.map((cat) => (
                     <button
                       key={cat}
@@ -228,8 +303,8 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
                       onClick={() => setActiveCategory(cat)}
                       className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                         activeCategory === cat
-                          ? 'bg-white text-zinc-950 shadow-xs'
-                          : 'text-zinc-600 hover:text-zinc-950'
+                          ? 'bg-zinc-800 text-[#F2B705]'
+                          : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900'
                       }`}
                     >
                       {cat}
@@ -237,57 +312,47 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
                   ))}
                 </div>
               )}
+            </div>
 
-              <div className="relative">
-                <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="搜索标题、文件名或分类..."
-                  aria-label="搜索归档文件"
-                  className="pl-9 pr-3 py-2 text-xs bg-white border border-zinc-200 rounded-xl w-52 sm:w-60 text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:border-[#2563EB]"
-                />
-              </div>
-
-              <button
-                type="button"
-                onClick={() => void fetchMedia()}
-                disabled={isRefreshing}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-zinc-950 rounded-xl hover:bg-zinc-800 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-                <span>{isRefreshing ? '同步中' : '刷新'}</span>
-              </button>
+            <div className="relative w-full lg:w-72">
+              <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="搜索作品标题、文件名或分类..."
+                aria-label="搜索归档文件"
+                className="w-full pl-10 pr-4 py-2 text-xs bg-zinc-900 border border-zinc-800 rounded-xl text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-[#F2B705]"
+              />
             </div>
           </div>
         </section>
 
-        {/* Gallery Grid */}
-        <section aria-label="作品展示网格" className="pt-8">
+        {/* Gallery Body */}
+        <section aria-label="作品与文件列表" className="pt-8">
           {!hasLoadedEdge && items.length === 0 ? (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {[0, 1, 2].map((skeleton) => (
                 <div
                   key={skeleton}
-                  className="bg-white border border-zinc-200 rounded-2xl overflow-hidden animate-pulse"
+                  className="bg-zinc-900/70 border border-zinc-800/80 rounded-2xl overflow-hidden animate-pulse"
                 >
-                  <div className="aspect-[4/3] bg-zinc-200" />
+                  <div className="aspect-[4/3] bg-zinc-800" />
                   <div className="p-5 space-y-3">
-                    <div className="h-3 w-32 bg-zinc-200 rounded" />
-                    <div className="h-5 w-48 bg-zinc-200 rounded" />
+                    <div className="h-3 w-28 bg-zinc-800 rounded" />
+                    <div className="h-5 w-48 bg-zinc-800 rounded" />
                   </div>
                 </div>
               ))}
             </div>
           ) : filteredItems.length === 0 ? (
-            <div className="border border-zinc-200 rounded-2xl bg-white py-20 px-6 text-center">
-              <FolderArchive className="w-8 h-8 text-zinc-400 mx-auto" />
-              <h2 className="mt-4 text-base font-semibold text-zinc-900">暂无匹配的文件</h2>
-              <p className="mt-1.5 text-sm text-zinc-500">
+            <div className="border border-zinc-800 rounded-2xl bg-[#0D0D10] py-24 px-6 text-center">
+              <FolderArchive className="w-8 h-8 text-zinc-500 mx-auto" />
+              <h2 className="mt-4 text-base font-semibold text-zinc-100">暂无匹配的文件</h2>
+              <p className="mt-1.5 text-sm text-zinc-400">
                 {searchQuery || filterType !== 'all' || activeCategory !== '全部'
                   ? '请尝试清除搜索关键词或切换筛选条件。'
-                  : '管理员上传图片或文件后，将自动在此处展示并提供下载。'}
+                  : '上传图片或文件后，将自动在此处展示并提供原文件下载。'}
               </p>
               {(searchQuery || filterType !== 'all' || activeCategory !== '全部') && (
                 <button
@@ -297,126 +362,319 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
                     setFilterType('all');
                     setActiveCategory('全部');
                   }}
-                  className="mt-5 px-4 py-2 text-xs font-medium text-zinc-900 bg-zinc-100 hover:bg-zinc-200 rounded-lg transition-colors cursor-pointer"
+                  className="mt-5 px-4 py-2 text-xs font-medium text-zinc-950 bg-[#F2B705] hover:bg-[#fbbf24] rounded-lg transition-colors cursor-pointer"
                 >
                   显示全部内容
                 </button>
               )}
             </div>
+          ) : viewMode === 'index' ? (
+            /* Index Table View */
+            <div className="border border-zinc-800 rounded-2xl overflow-hidden bg-[#0D0D10]">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-zinc-800 text-xs text-zinc-400">
+                      <th className="py-3.5 px-5 font-medium">预览与名称</th>
+                      <th className="py-3.5 px-4 font-medium hidden sm:table-cell">分类</th>
+                      <th className="py-3.5 px-4 font-medium">格式</th>
+                      <th className="py-3.5 px-4 font-medium">体积</th>
+                      <th className="py-3.5 px-4 font-medium hidden md:table-cell">归档时间</th>
+                      <th className="py-3.5 px-5 font-medium text-right">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-800/70 text-sm">
+                    {filteredItems.map((item) => {
+                      const isImage = item.kind === 'image' && !failedImages[item.key];
+                      const ext = getFileExt(item.originalName);
+
+                      return (
+                        <tr key={item.key} className="hover:bg-zinc-900/60 transition-colors">
+                          <td className="py-3.5 px-5">
+                            <button
+                              type="button"
+                              onClick={() => setLightboxItem(item)}
+                              className="flex items-center gap-3.5 text-left cursor-pointer group"
+                            >
+                              <div className="relative w-12 h-12 rounded-lg overflow-hidden bg-zinc-900 border border-zinc-800 shrink-0 flex items-center justify-center">
+                                {isImage ? (
+                                  <Image
+                                    src={item.url}
+                                    alt={item.title}
+                                    fill
+                                    sizes="48px"
+                                    referrerPolicy="no-referrer"
+                                    onError={() =>
+                                      setFailedImages((prev) => ({
+                                        ...prev,
+                                        [item.key]: true,
+                                      }))
+                                    }
+                                    className="object-cover"
+                                  />
+                                ) : (
+                                  <FileText className="w-5 h-5 text-zinc-400" />
+                                )}
+                              </div>
+                              <div className="min-w-0">
+                                <p className="font-medium text-zinc-100 group-hover:text-[#F2B705] transition-colors truncate max-w-[240px] sm:max-w-[340px]">
+                                  {item.title}
+                                </p>
+                                <p className="text-xs text-zinc-500 font-mono-data truncate max-w-[240px] sm:max-w-[340px]">
+                                  {item.originalName}
+                                </p>
+                              </div>
+                            </button>
+                          </td>
+                          <td className="py-3.5 px-4 text-xs text-zinc-300 hidden sm:table-cell whitespace-nowrap">
+                            {item.category}
+                          </td>
+                          <td className="py-3.5 px-4 text-xs font-mono-data text-zinc-400 whitespace-nowrap">
+                            {ext}
+                          </td>
+                          <td className="py-3.5 px-4 text-xs font-mono-data text-zinc-300 whitespace-nowrap">
+                            {formatBytes(item.size)}
+                          </td>
+                          <td className="py-3.5 px-4 text-xs font-mono-data text-zinc-400 hidden md:table-cell whitespace-nowrap">
+                            {formatDate(item.uploadedAt)}
+                          </td>
+                          <td className="py-3.5 px-5 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setLightboxItem(item)}
+                                className="px-3 py-1.5 text-xs font-medium text-zinc-300 hover:text-zinc-50 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 rounded-lg transition-colors cursor-pointer"
+                              >
+                                详情
+                              </button>
+                              <a
+                                href={item.downloadUrl}
+                                download={item.originalName}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 bg-[#F2B705] hover:bg-[#fbbf24] rounded-lg transition-colors"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                <span>下载</span>
+                              </a>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {filteredItems.map((item, idx) => {
-                const isBentoLead = idx === 0 && filteredItems.length >= 4;
-                const isImage = item.kind === 'image' && !failedImages[item.key];
-                const ext = getFileExt(item.originalName);
-
-                return (
-                  <article
-                    key={item.key}
-                    className={`flex flex-col bg-white border border-zinc-200 rounded-2xl overflow-hidden transition-colors hover:border-zinc-300 ${
-                      isBentoLead ? 'md:col-span-2' : ''
-                    }`}
+            /* Editorial Exhibition Gallery View */
+            <div className="space-y-10">
+              {/* Featured Lead Exhibit */}
+              {leadItem && (
+                <article className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-stretch bg-[#0D0D10] border border-zinc-800/90 rounded-2xl overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setLightboxItem(leadItem)}
+                    className="lg:col-span-7 relative min-h-[280px] sm:min-h-[380px] lg:min-h-[440px] bg-zinc-950 overflow-hidden cursor-pointer group text-left focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#F2B705]"
                   >
-                    <button
-                      type="button"
-                      onClick={() => setLightboxItem(item)}
-                      className={`relative w-full overflow-hidden bg-zinc-100 text-left cursor-pointer group focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-[#2563EB] ${
-                        isBentoLead ? 'aspect-[16/9]' : 'aspect-[4/3]'
-                      }`}
-                    >
-                      {isImage ? (
-                        <Image
-                          src={item.url}
-                          alt={item.title}
-                          fill
-                          sizes={
-                            isBentoLead
-                              ? '(max-width: 768px) 100vw, 66vw'
-                              : '(max-width: 768px) 100vw, 33vw'
-                          }
-                          referrerPolicy="no-referrer"
-                          onError={() =>
-                            setFailedImages((prev) => ({
-                              ...prev,
-                              [item.key]: true,
-                            }))
-                          }
-                          className="object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex flex-col items-center justify-center p-6 bg-zinc-50 text-zinc-700">
-                          <FileText className="w-10 h-10 text-zinc-400" />
-                          <span className="mt-3 font-mono-data text-sm font-semibold text-zinc-800">
-                            {ext} 文件归档
-                          </span>
-                          <span className="mt-1 text-xs text-zinc-500 max-w-[260px] truncate">
-                            {item.originalName}
-                          </span>
-                        </div>
-                      )}
-                    </button>
+                    {leadItem.kind === 'image' && !failedImages[leadItem.key] ? (
+                      <Image
+                        src={leadItem.url}
+                        alt={leadItem.title}
+                        fill
+                        priority
+                        sizes="(max-width: 1024px) 100vw, 58vw"
+                        referrerPolicy="no-referrer"
+                        onError={() =>
+                          setFailedImages((prev) => ({
+                            ...prev,
+                            [leadItem.key]: true,
+                          }))
+                        }
+                        className="object-cover transition-transform duration-500 group-hover:scale-[1.02]"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex flex-col items-center justify-center p-8 text-zinc-400">
+                        <FileText className="w-12 h-12 text-zinc-500" />
+                        <span className="mt-3 font-mono-data text-sm text-zinc-200">
+                          {getFileExt(leadItem.originalName)} 原文件归档
+                        </span>
+                      </div>
+                    )}
+                  </button>
 
-                    <div className="p-5 flex-1 flex flex-col justify-between gap-4">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-500 font-mono-data">
-                          <span className="font-sans text-zinc-700 font-medium">{item.category}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{ext}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{formatBytes(item.size)}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{formatDate(item.uploadedAt)}</span>
-                        </div>
-
-                        <h2 className="mt-2 font-display text-lg font-semibold text-zinc-950 line-clamp-1">
-                          {item.title}
-                        </h2>
-
-                        {item.caption && (
-                          <p className="mt-1 text-sm text-zinc-600 line-clamp-2 leading-relaxed">
-                            {item.caption}
-                          </p>
-                        )}
+                  <div className="lg:col-span-5 p-6 sm:p-8 flex flex-col justify-between">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400 font-mono-data">
+                        <span className="font-sans text-[#F2B705] font-medium">最新收录</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{leadItem.category}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{getFileExt(leadItem.originalName)}</span>
                       </div>
 
-                      <div className="pt-3 border-t border-zinc-100 flex items-center justify-between gap-3">
+                      <h2
+                        className="mt-4 font-serif-editorial text-2xl sm:text-3xl font-medium text-zinc-50 leading-snug"
+                        style={{ textWrap: 'balance' }}
+                      >
+                        {leadItem.title}
+                      </h2>
+
+                      {leadItem.caption && (
+                        <p className="mt-3 text-sm text-zinc-400 leading-relaxed">
+                          {leadItem.caption}
+                        </p>
+                      )}
+
+                      <dl className="mt-6 pt-5 border-t border-zinc-800/80 grid grid-cols-2 gap-4 text-xs">
+                        <div>
+                          <dt className="text-zinc-500">原始文件名</dt>
+                          <dd className="mt-1 font-mono-data text-zinc-200 truncate">
+                            {leadItem.originalName}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-zinc-500">文件体积</dt>
+                          <dd className="mt-1 font-mono-data text-zinc-200">
+                            {formatBytes(leadItem.size)}
+                          </dd>
+                        </div>
+                        <div className="col-span-2">
+                          <dt className="text-zinc-500">归档时间</dt>
+                          <dd className="mt-1 font-mono-data text-zinc-300">
+                            {formatDate(leadItem.uploadedAt)}
+                          </dd>
+                        </div>
+                      </dl>
+                    </div>
+
+                    <div className="mt-8 flex flex-wrap items-center gap-3">
+                      <a
+                        href={leadItem.downloadUrl}
+                        download={leadItem.originalName}
+                        className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-zinc-950 bg-[#F2B705] hover:bg-[#fbbf24] rounded-xl transition-colors whitespace-nowrap"
+                      >
+                        <Download className="w-4 h-4" />
+                        <span>下载原文件 ({formatBytes(leadItem.size)})</span>
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => setLightboxItem(leadItem)}
+                        className="inline-flex items-center justify-center gap-1.5 px-4 py-3 text-xs font-medium text-zinc-200 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        <Maximize2 className="w-3.5 h-3.5" />
+                        <span>大图检视</span>
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              )}
+
+              {/* Exhibition Grid */}
+              {gridItems.length > 0 && (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-10">
+                  {gridItems.map((item) => {
+                    const isImage = item.kind === 'image' && !failedImages[item.key];
+                    const ext = getFileExt(item.originalName);
+
+                    return (
+                      <article key={item.key} className="flex flex-col group">
                         <button
                           type="button"
                           onClick={() => setLightboxItem(item)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-700 hover:text-zinc-950 hover:bg-zinc-100 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                          className="relative w-full aspect-[4/3] rounded-xl overflow-hidden bg-[#0D0D10] border border-zinc-800/90 text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#F2B705]"
                         >
-                          <Maximize2 className="w-3.5 h-3.5" />
-                          <span>大图详情</span>
+                          {isImage ? (
+                            <Image
+                              src={item.url}
+                              alt={item.title}
+                              fill
+                              sizes="(max-width: 768px) 100vw, (max-width: 1024px) 50vw, 33vw"
+                              referrerPolicy="no-referrer"
+                              onError={() =>
+                                setFailedImages((prev) => ({
+                                  ...prev,
+                                  [item.key]: true,
+                                }))
+                              }
+                              className="object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                            />
+                          ) : (
+                            <div className="w-full h-full flex flex-col items-center justify-center p-6 bg-zinc-900/50 text-zinc-300">
+                              <FileText className="w-10 h-10 text-zinc-500" />
+                              <span className="mt-3 font-mono-data text-sm font-semibold text-zinc-100">
+                                {ext} 文件
+                              </span>
+                              <span className="mt-1 text-xs text-zinc-500 max-w-[240px] truncate">
+                                {item.originalName}
+                              </span>
+                            </div>
+                          )}
                         </button>
 
-                        <a
-                          href={item.downloadUrl}
-                          download={item.originalName}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                          <span>下载原文件</span>
-                        </a>
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
+                        <div className="pt-4 flex-1 flex flex-col justify-between gap-3">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-400 font-mono-data">
+                              <span className="font-sans text-zinc-300 font-medium">
+                                {item.category}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span>{ext}</span>
+                              <span aria-hidden="true">·</span>
+                              <span>{formatBytes(item.size)}</span>
+                              <span aria-hidden="true">·</span>
+                              <span>{formatDate(item.uploadedAt)}</span>
+                            </div>
+
+                            <h3 className="mt-1.5 font-display text-lg font-semibold text-zinc-100 line-clamp-1">
+                              {item.title}
+                            </h3>
+
+                            {item.caption && (
+                              <p className="mt-1 text-sm text-zinc-400 line-clamp-2 leading-relaxed">
+                                {item.caption}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="pt-2 flex items-center justify-between gap-3 border-t border-zinc-900">
+                            <button
+                              type="button"
+                              onClick={() => setLightboxItem(item)}
+                              className="inline-flex items-center gap-1.5 py-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              <Maximize2 className="w-3.5 h-3.5" />
+                              <span>查看详情</span>
+                            </button>
+
+                            <a
+                              href={item.downloadUrl}
+                              download={item.originalName}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 bg-[#F2B705] hover:bg-[#fbbf24] rounded-lg transition-colors whitespace-nowrap"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              <span>下载原文件</span>
+                            </a>
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </section>
       </main>
 
-      <footer className="border-t border-zinc-200 bg-white mt-12">
-        <div className="max-w-[1360px] mx-auto px-6 lg:px-10 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-zinc-500">
-          <span>光影归档 · 公开影像浏览与原件下载</span>
-          <a href="#top" className="hover:text-zinc-900 transition-colors">
-            返回顶部
+      <footer className="border-t border-zinc-900">
+        <div className="max-w-[1380px] mx-auto px-5 sm:px-8 lg:px-12 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-zinc-500">
+          <span>光影归档 · 原件浏览与下载</span>
+          <a href="#top" className="hover:text-zinc-200 transition-colors">
+            回到顶部
           </a>
         </div>
       </footer>
 
-      {/* Fullscreen Lightbox Modal */}
+      {/* Darkroom Fullscreen Lightbox Modal */}
       <AnimatePresence>
         {lightboxItem && (
           <motion.div
@@ -424,7 +682,7 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: prefersReducedMotion ? 0 : 0.18 }}
-            className="fixed inset-0 z-50 bg-zinc-950/90 backdrop-blur-sm flex items-center justify-center p-4 sm:p-8"
+            className="fixed inset-0 z-50 bg-black/92 backdrop-blur-md flex items-center justify-center p-4 sm:p-8"
             onClick={() => setLightboxItem(null)}
             role="dialog"
             aria-modal="true"
@@ -436,18 +694,19 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
               exit={prefersReducedMotion ? undefined : { opacity: 0, scale: 0.98 }}
               transition={{ duration: prefersReducedMotion ? 0 : 0.18 }}
               onClick={(e) => e.stopPropagation()}
-              className="relative w-full max-w-5xl bg-white rounded-2xl overflow-hidden border border-zinc-200 grid grid-cols-1 lg:grid-cols-12 max-h-[90vh]"
+              className="relative w-full max-w-6xl bg-[#0D0D10] rounded-2xl overflow-hidden border border-zinc-800 grid grid-cols-1 lg:grid-cols-12 max-h-[90vh]"
             >
               <button
                 type="button"
                 onClick={() => setLightboxItem(null)}
                 aria-label="关闭大图预览"
-                className="absolute top-4 right-4 z-10 w-10 h-10 rounded-full bg-zinc-950/80 text-white hover:bg-zinc-950 flex items-center justify-center cursor-pointer transition-colors"
+                className="absolute top-4 right-4 z-20 w-10 h-10 rounded-full bg-zinc-900/90 border border-zinc-700 text-zinc-100 hover:bg-zinc-800 flex items-center justify-center cursor-pointer transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>
 
-              <div className="lg:col-span-8 relative bg-zinc-950 flex items-center justify-center min-h-[320px] sm:min-h-[460px] lg:min-h-[540px] max-h-[60vh] lg:max-h-[90vh] overflow-hidden">
+              {/* Media Viewport with Prev/Next navigation */}
+              <div className="lg:col-span-8 relative bg-[#050505] flex items-center justify-center min-h-[320px] sm:min-h-[460px] lg:min-h-[560px] max-h-[60vh] lg:max-h-[90vh] overflow-hidden">
                 {lightboxItem.kind === 'image' && !failedImages[lightboxItem.key] ? (
                   <Image
                     src={lightboxItem.url}
@@ -455,7 +714,7 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
                     fill
                     sizes="(max-width: 1024px) 100vw, 66vw"
                     referrerPolicy="no-referrer"
-                    className="object-contain p-2"
+                    className="object-contain p-3"
                   />
                 ) : (
                   <div className="p-10 text-center text-zinc-200 flex flex-col items-center">
@@ -466,34 +725,65 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
                     </p>
                   </div>
                 )}
+
+                {filteredItems.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => goLightbox(-1)}
+                      aria-label="上一项"
+                      className="absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-zinc-900/80 border border-zinc-700 text-zinc-100 hover:bg-zinc-800 flex items-center justify-center cursor-pointer transition-colors"
+                    >
+                      <ChevronLeft className="w-5 h-5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => goLightbox(1)}
+                      aria-label="下一项"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-zinc-900/80 border border-zinc-700 text-zinc-100 hover:bg-zinc-800 flex items-center justify-center cursor-pointer transition-colors"
+                    >
+                      <ChevronRight className="w-5 h-5" />
+                    </button>
+                  </>
+                )}
               </div>
 
-              <div className="lg:col-span-4 p-6 sm:p-7 flex flex-col justify-between bg-white overflow-y-auto">
+              {/* Archival Spec Sheet & Download */}
+              <div className="lg:col-span-4 p-6 sm:p-8 flex flex-col justify-between bg-[#0D0D10] border-t lg:border-t-0 lg:border-l border-zinc-800 overflow-y-auto">
                 <div>
-                  <p className="text-xs text-zinc-500 font-mono-data">
+                  <p className="text-xs text-zinc-400 font-mono-data">
                     {lightboxItem.category} · {getFileExt(lightboxItem.originalName)}
+                    {filteredItems.length > 1 && lightboxIndex >= 0
+                      ? ` · ${lightboxIndex + 1} / ${filteredItems.length}`
+                      : ''}
                   </p>
-                  <h3 className="mt-2 font-display text-xl font-bold text-zinc-950">
+                  <h3 className="mt-2.5 font-serif-editorial text-2xl font-medium text-zinc-50">
                     {lightboxItem.title}
                   </h3>
                   {lightboxItem.caption && (
-                    <p className="mt-3 text-sm text-zinc-600 leading-relaxed">{lightboxItem.caption}</p>
+                    <p className="mt-3 text-sm text-zinc-400 leading-relaxed">
+                      {lightboxItem.caption}
+                    </p>
                   )}
 
-                  <dl className="mt-6 pt-5 border-t border-zinc-200 space-y-3 text-xs">
+                  <dl className="mt-6 pt-5 border-t border-zinc-800 space-y-3 text-xs">
                     <div className="flex justify-between gap-4">
                       <dt className="text-zinc-500">原始文件名</dt>
-                      <dd className="font-mono-data text-zinc-900 truncate max-w-[180px]">
+                      <dd className="font-mono-data text-zinc-200 truncate max-w-[180px]">
                         {lightboxItem.originalName}
                       </dd>
                     </div>
                     <div className="flex justify-between gap-4">
                       <dt className="text-zinc-500">文件体积</dt>
-                      <dd className="font-mono-data text-zinc-900">{formatBytes(lightboxItem.size)}</dd>
+                      <dd className="font-mono-data text-zinc-200">
+                        {formatBytes(lightboxItem.size)}
+                      </dd>
                     </div>
                     <div className="flex justify-between gap-4">
                       <dt className="text-zinc-500">发布时间</dt>
-                      <dd className="font-mono-data text-zinc-900">{formatDate(lightboxItem.uploadedAt)}</dd>
+                      <dd className="font-mono-data text-zinc-200">
+                        {formatDate(lightboxItem.uploadedAt)}
+                      </dd>
                     </div>
                   </dl>
                 </div>
@@ -502,7 +792,7 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
                   <a
                     href={lightboxItem.downloadUrl}
                     download={lightboxItem.originalName}
-                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-xl transition-colors"
+                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-zinc-950 bg-[#F2B705] hover:bg-[#fbbf24] rounded-xl transition-colors"
                   >
                     <Download className="w-4 h-4" />
                     <span>下载原始文件 ({formatBytes(lightboxItem.size)})</span>
@@ -510,10 +800,10 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
                   <button
                     type="button"
                     onClick={() => void handleCopyShareLink(lightboxItem)}
-                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-medium text-zinc-700 bg-zinc-100 hover:bg-zinc-200 rounded-xl transition-colors cursor-pointer"
+                    className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-medium text-zinc-300 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 rounded-xl transition-colors cursor-pointer"
                   >
                     {copiedKey === lightboxItem.key ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      <Check className="w-3.5 h-3.5 text-emerald-400" />
                     ) : (
                       <Copy className="w-3.5 h-3.5" />
                     )}
