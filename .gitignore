@@ -1,0 +1,11 @@
+node_modules/
+.next/
+out/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+.r2-local-bucket/
+.tmp-app-api/
+.wrangler/

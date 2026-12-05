@@ -1,0 +1,6 @@
+{
+  "name": "R2 影像库 · Cloudflare Pages + Telegram Bot",
+  "description": "基于 Cloudflare Pages Functions 与 R2 对象存储的 Telegram Bot 管理员图库与文件分发下载站",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
