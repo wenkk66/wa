@@ -220,7 +220,7 @@ export async function listMediaItems(filters?: { type?: string; q?: string }): P
   const items: MediaItem[] = [];
 
   for (const entry of entries) {
-    if (!entry.endsWith('.json') || entry === 'admin-auth.json') continue;
+    if (!entry.endsWith('.json') || entry.startsWith('.') || entry === 'admin-auth.json') continue;
     try {
       const metaPath = resolveConfinedPath(META_DIR, entry);
       const raw = await fs.readFile(metaPath, 'utf8');
@@ -345,6 +345,53 @@ export async function updateMediaMeta(
     return toMediaItem(nextMeta);
   } catch {
     return null;
+  }
+}
+
+export interface LocalBotAdminState {
+  mode:
+    | 'awaiting_upload'
+    | 'awaiting_rename'
+    | 'awaiting_caption'
+    | 'awaiting_category'
+    | 'awaiting_search';
+  targetKey?: string;
+  backFilter?: string;
+  backPage?: number;
+  backCatHash?: string;
+  updatedAt: string;
+}
+
+export async function readLocalBotAdminState(adminId: string): Promise<LocalBotAdminState | null> {
+  if (!/^\d+$/.test(adminId)) return null;
+  await ensureDirs();
+  try {
+    const statePath = resolveConfinedPath(META_DIR, `.tg-state-${adminId}.json`);
+    const raw = await fs.readFile(statePath, 'utf8');
+    return JSON.parse(raw) as LocalBotAdminState;
+  } catch {
+    return null;
+  }
+}
+
+export async function writeLocalBotAdminState(
+  adminId: string,
+  state: LocalBotAdminState
+): Promise<void> {
+  if (!/^\d+$/.test(adminId)) return;
+  await ensureDirs();
+  const statePath = resolveConfinedPath(META_DIR, `.tg-state-${adminId}.json`);
+  await fs.writeFile(statePath, JSON.stringify(state, null, 2), 'utf8');
+}
+
+export async function clearLocalBotAdminState(adminId: string): Promise<void> {
+  if (!/^\d+$/.test(adminId)) return;
+  await ensureDirs();
+  try {
+    const statePath = resolveConfinedPath(META_DIR, `.tg-state-${adminId}.json`);
+    await fs.rm(statePath, { force: true });
+  } catch {
+    // Ignore missing state
   }
 }
 

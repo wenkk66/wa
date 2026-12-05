@@ -1,15 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  clearLocalBotAdminState,
   deleteMediaObject,
   getMediaObject,
   isValidObjectKey,
   listMediaItems,
   parseCaptionAndCategory,
   parseTelegramAdminIds,
+  readLocalBotAdminState,
   sanitizeFilename,
   saveMediaObject,
   timingSafeEqualStr,
   updateMediaMeta,
+  writeLocalBotAdminState,
 } from '@/lib/storage';
 import {
   fetchTelegramWebhookDiagnostic,
@@ -103,6 +106,9 @@ export async function POST(req: NextRequest) {
         width,
         height,
       }),
+    getAdminState: async (adminId) => readLocalBotAdminState(adminId),
+    setAdminState: async (adminId, state) => writeLocalBotAdminState(adminId, state),
+    clearAdminState: async (adminId) => clearLocalBotAdminState(adminId),
   };
 
   const result = await handleTelegramWebhookUpdate({

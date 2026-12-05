@@ -16,6 +16,20 @@ export interface BotMediaItem {
   downloadUrl: string;
 }
 
+export interface BotAdminState {
+  mode:
+    | 'awaiting_upload'
+    | 'awaiting_rename'
+    | 'awaiting_caption'
+    | 'awaiting_category'
+    | 'awaiting_search';
+  targetKey?: string;
+  backFilter?: string;
+  backPage?: number;
+  backCatHash?: string;
+  updatedAt: string;
+}
+
 export interface TelegramUser {
   id: number;
   username?: string;
@@ -97,26 +111,39 @@ export interface BotStorageAdapter {
     width?: number;
     height?: number;
   }) => Promise<BotMediaItem>;
+  getAdminState: (adminId: string) => Promise<BotAdminState | null>;
+  setAdminState: (adminId: string, state: BotAdminState) => Promise<void>;
+  clearAdminState: (adminId: string) => Promise<void>;
 }
 
 export const PRESET_CATEGORIES = [
-  '建筑摄影',
-  '自然风光',
-  '纪实街拍',
-  '静物器物',
-  '文档资源',
+  '工具软件',
+  '文档资料',
+  '资源安装包',
+  '压缩归档',
+  '影音文件',
   '归档',
 ];
 
 export const ADMIN_REPLY_KEYBOARD = {
   keyboard: [
-    [{ text: '📂 媒体列表' }, { text: '📊 存储统计' }],
-    [{ text: '🖼 仅看图片' }, { text: '📎 仅看文件' }],
-    [{ text: '🏷 分类筛选' }, { text: '❓ 使用帮助' }],
+    [{ text: '📤 上传文件' }, { text: '📂 文件列表' }],
+    [{ text: '🏷 分类筛选' }, { text: '📊 存储统计' }],
+    [{ text: '🔍 搜索文件' }, { text: '❓ 使用帮助' }],
   ],
   resize_keyboard: true,
   is_persistent: true,
 };
+
+const KEYBOARD_BUTTON_LABELS = new Set([
+  '📤 上传文件',
+  '📂 文件列表',
+  '🏷 分类筛选',
+  '📊 存储统计',
+  '🔍 搜索文件',
+  '❓ 使用帮助',
+  '❌ 取消操作',
+]);
 
 const PAGE_SIZE = 5;
 
@@ -187,6 +214,9 @@ export function guessMimeFromFilename(filename: string): string {
   if (lower.endsWith('.svg')) return 'image/svg+xml';
   if (lower.endsWith('.pdf')) return 'application/pdf';
   if (lower.endsWith('.zip')) return 'application/zip';
+  if (lower.endsWith('.7z')) return 'application/x-7z-compressed';
+  if (lower.endsWith('.rar')) return 'application/vnd.rar';
+  if (lower.endsWith('.apk')) return 'application/vnd.android.package-archive';
   if (lower.endsWith('.mp4')) return 'video/mp4';
   if (lower.endsWith('.mp3')) return 'audio/mpeg';
   return 'application/octet-stream';
@@ -291,7 +321,7 @@ export async function fetchTelegramWebhookDiagnostic(
         'Webhook 已连通，但 allowed_updates 缺少 callback_query，请重新绑定一次以启用帖子按钮。';
     } else {
       diagnosticMessage =
-        'Webhook 已成功绑定且连通正常！若 Bot 仍无回复，请核对 TELEGRAM_ADMIN_IDS 是否为你本人的纯数字 Telegram ID，并在 Bot 对话框发送 /start。';
+        'Webhook 已成功绑定且连通正常！可在 Bot 对话框点击「📤 上传文件」后发送任意文件。';
     }
 
     return {
@@ -384,13 +414,13 @@ export async function registerBotCommands(token: string) {
   try {
     await callTelegramApi(token, 'setMyCommands', {
       commands: [
-        { command: 'menu', description: '打开底部管理键盘菜单' },
-        { command: 'list', description: '查看最近媒体帖子列表' },
-        { command: 'images', description: '仅看图片归档' },
-        { command: 'files', description: '仅看下载文件归档' },
-        { command: 'categories', description: '按分类标签筛选帖子' },
+        { command: 'upload', description: '上传文件到前端下载站' },
+        { command: 'list', description: '查看已发布的文件列表' },
+        { command: 'categories', description: '按分类标签筛选文件' },
         { command: 'stats', description: '查看存储容量与统计' },
-        { command: 'help', description: '查看管理员功能说明' },
+        { command: 'menu', description: '打开底部管理键盘菜单' },
+        { command: 'help', description: '查看管理员操作说明' },
+        { command: 'cancel', description: '取消当前上传或编辑状态' },
         { command: 'hide', description: '收起底部键盘菜单' },
       ],
     });
@@ -418,31 +448,37 @@ function buildPostInlineKeyboard(
   const publicUrl = isTelegramPublicOrigin(siteOrigin);
   const previewUrl = `${siteOrigin}/?item=${encodeURIComponent(item.key)}`;
   const downloadUrl = `${siteOrigin}${item.downloadUrl}`;
+  const backSuffix = backCtx ? `:${backCtx.filter}:${backCtx.page}:${backCtx.catHash}` : '';
 
   const rows: InlineButton[][] = [];
   if (publicUrl) {
     rows.push([
-      { text: '👁 在线预览', url: previewUrl },
-      { text: '⬇️ 原文件下载', url: downloadUrl },
+      { text: '⬇️ 下载文件', url: downloadUrl },
+      { text: '👁 前端查看', url: previewUrl },
     ]);
   }
 
-  const backSuffix = backCtx ? `:${backCtx.filter}:${backCtx.page}:${backCtx.catHash}` : '';
   rows.push([
+    { text: '✏️ 修改名称', callback_data: `rn:${itemId}${backSuffix}` },
     { text: '🏷 修改分类', callback_data: `cm:${itemId}${backSuffix}` },
-    { text: '🗑 删除帖子', callback_data: `ad:${itemId}${backSuffix}` },
+  ]);
+
+  rows.push([
+    { text: '📝 修改说明', callback_data: `ed:${itemId}${backSuffix}` },
+    { text: '🗑 删除文件', callback_data: `ad:${itemId}${backSuffix}` },
   ]);
 
   const navRow: InlineButton[] = [
     {
-      text: backCtx ? '⬅️ 返回列表' : '📂 管理列表',
+      text: backCtx ? '⬅️ 返回列表' : '📂 文件列表',
       callback_data: backCtx
         ? `l:${backCtx.filter}:${backCtx.page}:${backCtx.catHash}`
         : 'l:a:0:-',
     },
+    { text: '📤 继续上传', callback_data: 'st:upload' },
   ];
   if (publicUrl) {
-    navRow.push({ text: '🌐 打开归档站', url: siteOrigin });
+    navRow.push({ text: '🌐 打开网站', url: siteOrigin });
   }
   rows.push(navRow);
 
@@ -455,27 +491,25 @@ function formatPostCardText(
   siteOrigin: string,
   headerLabel?: string
 ): string {
-  const kindEmoji = item.kind === 'image' ? '🖼' : '📎';
   const lines = [
-    headerLabel || `${kindEmoji} ${item.kind === 'image' ? '图片帖子详情' : '文件帖子详情'}`,
+    headerLabel || '📦 文件归档详情',
     '',
-    `标题：${item.title}`,
-    `分类：#${item.category}`,
-    `文件：${item.originalName}`,
-    `大小：${formatBytes(item.size)}`,
-    `存储：${storageLabel}`,
-    `时间：${formatCstTime(item.uploadedAt)}`,
-    `上传：${item.uploader}`,
+    `显示名称：${item.title}`,
+    `原始文件：${item.originalName}`,
+    `分类标签：#${item.category}`,
+    `文件体积：${formatBytes(item.size)}`,
+    `存储位置：${storageLabel}`,
+    `发布时间：${formatCstTime(item.uploadedAt)}`,
     `Key：${item.key}`,
   ];
 
   if (item.caption && item.caption !== item.title) {
-    lines.push(`附言：${item.caption}`);
+    lines.push(`文件说明：${item.caption}`);
   }
   if (!isTelegramPublicOrigin(siteOrigin)) {
-    lines.push(`下载：${siteOrigin}${item.downloadUrl}`);
+    lines.push(`下载链接：${siteOrigin}${item.downloadUrl}`);
   }
-  lines.push('', '💡 直接“回复”本消息发送「新标题 #新分类」即可修改。');
+  lines.push('', '💡 点击下方按钮可直接改名、换分类、改说明、下载或删除。');
   return lines.join('\n');
 }
 
@@ -485,30 +519,28 @@ function buildHomePanel(siteOrigin: string, storageLabel: string): {
 } {
   const publicUrl = isTelegramPublicOrigin(siteOrigin);
   const text = [
-    '🎛 归档站管理员控制台已就绪',
+    '🎛 文件归档站 · 管理员控制台',
     `当前存储后端：${storageLabel}`,
     '',
-    '📌 使用方式：',
-    '• 直接发送图片、原图或任意文件即可发布帖子（附言写「标题 #分类」自动归类）。',
-    '• 点击下方底部键盘菜单，可快速浏览列表、按分类筛选、查看容量统计。',
-    '• 每条帖子卡片下方均带「在线预览 / 原文件下载 / 修改分类 / 删除」按钮。',
-    '• 回复任意帖子卡片并发送「新标题 #新分类」，可快速改名或换标签。',
-    '• 额外指令：/search 关键词、/delete <key>、/hide（收起键盘）。',
+    '📌 使用流程（仅接收文件，不接收相册压缩图）：',
+    '1. 点击底部「📤 上传文件」（或直接发送文件给 Bot）。',
+    '2. 文件上传后，点帖子下方的「✏️ 修改名称」即可编辑前端页面显示的名称。',
+    '3. 前端页面会自动展示编辑后的文件名称，并提供下载按钮。',
+    '4. 点击「📂 文件列表」可随时对任意已发布文件进行改名、改分类、改说明或删除。',
   ].join('\n');
 
   const inlineKeyboard: InlineButton[][] = [
     [
-      { text: '📂 媒体列表', callback_data: 'l:a:0:-' },
-      { text: '📊 存储统计', callback_data: 'm:stats' },
+      { text: '📤 上传文件', callback_data: 'st:upload' },
+      { text: '📂 文件列表', callback_data: 'l:a:0:-' },
     ],
     [
-      { text: '🖼 仅看图片', callback_data: 'l:i:0:-' },
-      { text: '📎 仅看文件', callback_data: 'l:f:0:-' },
       { text: '🏷 分类筛选', callback_data: 'm:cats' },
+      { text: '📊 存储统计', callback_data: 'm:stats' },
     ],
   ];
   if (publicUrl) {
-    inlineKeyboard.push([{ text: '🌐 打开线上归档网站', url: siteOrigin }]);
+    inlineKeyboard.push([{ text: '🌐 打开前端下载站', url: siteOrigin }]);
   }
   return { text, inlineKeyboard };
 }
@@ -518,8 +550,6 @@ function buildStatsPanel(
   storageLabel: string,
   siteOrigin: string
 ): { text: string; inlineKeyboard: InlineButton[][] } {
-  const imageCount = items.filter((i) => i.kind === 'image').length;
-  const fileCount = items.filter((i) => i.kind === 'file').length;
   const totalBytes = items.reduce((acc, i) => acc + i.size, 0);
 
   const catCounts = new Map<string, number>();
@@ -530,29 +560,30 @@ function buildStatsPanel(
   const catSummary = Array.from(catCounts.entries())
     .sort((a, b) => b[1] - a[1])
     .slice(0, 8)
-    .map(([name, count]) => `  • #${name}：${count} 项`)
+    .map(([name, count]) => `  • #${name}：${count} 份`)
     .join('\n');
 
   const text = [
-    '📊 存储空间统计报告',
+    '📊 文件存储统计',
     '',
     `存储引擎：${storageLabel}`,
-    `归档总数：${items.length} 条`,
-    `图片数量：${imageCount} 张`,
-    `文件数量：${fileCount} 份`,
+    `文件总数：${items.length} 份`,
     `占用容量：${formatBytes(totalBytes)}`,
     ...(catSummary ? ['', '分类分布：', catSummary] : []),
   ].join('\n');
 
   const inlineKeyboard: InlineButton[][] = [
     [
-      { text: '📂 打开列表', callback_data: 'l:a:0:-' },
-      { text: '🏷 分类筛选', callback_data: 'm:cats' },
+      { text: '📤 上传文件', callback_data: 'st:upload' },
+      { text: '📂 文件列表', callback_data: 'l:a:0:-' },
     ],
-    [{ text: '🔄 刷新统计', callback_data: 'm:stats' }],
+    [
+      { text: '🏷 分类筛选', callback_data: 'm:cats' },
+      { text: '🔄 刷新统计', callback_data: 'm:stats' },
+    ],
   ];
   if (isTelegramPublicOrigin(siteOrigin)) {
-    inlineKeyboard.push([{ text: '🌐 打开归档站', url: siteOrigin }]);
+    inlineKeyboard.push([{ text: '🌐 打开前端下载站', url: siteOrigin }]);
   }
   return { text, inlineKeyboard };
 }
@@ -570,8 +601,13 @@ function buildCategoriesPanel(items: BotMediaItem[]): {
 
   if (categories.length === 0) {
     return {
-      text: '🏷 暂无任何分类帖子，请先发送图片或文件上传。',
-      inlineKeyboard: [[{ text: '📂 查看列表', callback_data: 'l:a:0:-' }]],
+      text: '🏷 暂无任何文件，请点击「📤 上传文件」发送第一个文件。',
+      inlineKeyboard: [
+        [
+          { text: '📤 上传文件', callback_data: 'st:upload' },
+          { text: '📂 文件列表', callback_data: 'l:a:0:-' },
+        ],
+      ],
     };
   }
 
@@ -587,12 +623,12 @@ function buildCategoriesPanel(items: BotMediaItem[]): {
     inlineKeyboard.push(row);
   }
   inlineKeyboard.push([
-    { text: '📂 全部帖子', callback_data: 'l:a:0:-' },
+    { text: '📂 全部文件', callback_data: 'l:a:0:-' },
     { text: '📊 统计', callback_data: 'm:stats' },
   ]);
 
   return {
-    text: `🏷 分类筛选（共 ${categories.length} 个分类）\n点击下方按钮查看对应分类下的帖子：`,
+    text: `🏷 分类筛选（共 ${categories.length} 个分类）\n点击下方按钮查看该分类下的文件：`,
     inlineKeyboard,
   };
 }
@@ -604,15 +640,9 @@ function buildListPanel(
   catHash: string
 ): { text: string; inlineKeyboard: InlineButton[][] } {
   let filtered = allItems;
-  let titlePrefix = '📂 全部媒体帖子';
+  let titlePrefix = '📂 全部文件列表';
 
-  if (filter === 'i') {
-    filtered = allItems.filter((item) => item.kind === 'image');
-    titlePrefix = '🖼 图片帖子列表';
-  } else if (filter === 'f') {
-    filtered = allItems.filter((item) => item.kind === 'file');
-    titlePrefix = '📎 文件帖子列表';
-  } else if (filter === 'c' && catHash && catHash !== '-') {
+  if (filter === 'c' && catHash && catHash !== '-') {
     const matchedCat =
       getAllCategories(allItems).find((cat) => shortHash8(cat) === catHash) || '';
     if (matchedCat) {
@@ -623,11 +653,11 @@ function buildListPanel(
 
   if (filtered.length === 0) {
     return {
-      text: `${titlePrefix}\n\n当前暂无符合条件的帖子。直接向 Bot 发送图片或文件即可添加。`,
+      text: `${titlePrefix}\n\n当前暂无文件。点击下方「📤 上传文件」即可发送文件。`,
       inlineKeyboard: [
         [
-          { text: '📂 全部帖子', callback_data: 'l:a:0:-' },
-          { text: '🏷 切换分类', callback_data: 'm:cats' },
+          { text: '📤 上传文件', callback_data: 'st:upload' },
+          { text: '📂 全部文件', callback_data: 'l:a:0:-' },
         ],
       ],
     };
@@ -638,16 +668,15 @@ function buildListPanel(
   const slice = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
 
   const lines = [
-    `${titlePrefix}（共 ${filtered.length} 项 · 第 ${page + 1}/${totalPages} 页）`,
-    '点击下方序号按钮可展开帖子并预览、下载、改分类或删除：',
+    `${titlePrefix}（共 ${filtered.length} 份 · 第 ${page + 1}/${totalPages} 页）`,
+    '点击下方序号按钮，可下载、修改前端显示名称、换分类或删除：',
     '',
   ];
 
   slice.forEach((item, idx) => {
     const num = page * PAGE_SIZE + idx + 1;
-    const emoji = item.kind === 'image' ? '🖼' : '📎';
     lines.push(
-      `${num}. ${emoji} 【${item.category}】${truncateLabel(item.title, 26)}`,
+      `${num}. 📦 【${item.category}】${truncateLabel(item.title, 26)}`,
       `    ${truncateLabel(item.originalName, 24)} · ${formatBytes(item.size)} · ${formatCstTime(item.uploadedAt)}`
     );
   });
@@ -690,7 +719,7 @@ function buildListPanel(
   inlineKeyboard.push([
     { text: '🔄 刷新', callback_data: `l:${filter}:${page}:${catHash}` },
     { text: '🏷 分类', callback_data: 'm:cats' },
-    { text: '📊 统计', callback_data: 'm:stats' },
+    { text: '📤 上传', callback_data: 'st:upload' },
   ]);
 
   return { text: lines.join('\n'), inlineKeyboard };
@@ -717,7 +746,10 @@ function buildCategoryPickerKeyboard(
     }
     rows.push(row);
   }
-  rows.push([{ text: '⬅️ 返回帖子', callback_data: `v:${itemId}${backSuffix}` }]);
+  rows.push([
+    { text: '✏️ 自定义分类名', callback_data: `cc:${itemId}${backSuffix}` },
+    { text: '⬅️ 返回文件', callback_data: `v:${itemId}${backSuffix}` },
+  ]);
   return rows;
 }
 
@@ -736,6 +768,37 @@ function extractKeyFromReplyMessage(replyText?: string): string | null {
   if (!replyText) return null;
   const match = replyText.match(/(?:^|\n)Key[：:]\s*([a-zA-Z0-9][a-zA-Z0-9._-]{0,179})\s*(?:\n|$)/);
   return match ? match[1] : null;
+}
+
+async function enterUploadPrompt(
+  botToken: string,
+  chatId: number,
+  senderId: string,
+  adapter: BotStorageAdapter,
+  replyToMessageId?: number
+) {
+  await adapter.setAdminState(senderId, {
+    mode: 'awaiting_upload',
+    updatedAt: new Date().toISOString(),
+  });
+  await sendBotMessage(
+    botToken,
+    chatId,
+    [
+      '📤 已进入上传文件模式',
+      '',
+      '请直接发送需要上传的文件（支持 ZIP、APK、PDF、EXE、安装包、文档等任意格式；仅上传文件，不接收压缩相册图）。',
+      '发送时可顺带填写文字说明，带上 #分类名 会自动归类。',
+      '',
+      '上传完成后可直接点击帖子下方的「✏️ 修改名称」编辑前端页面显示的标题。',
+    ].join('\n'),
+    {
+      replyToMessageId,
+      replyMarkup: {
+        inline_keyboard: [[{ text: '❌ 取消上传', callback_data: 'st:cancel' }]],
+      },
+    }
+  );
 }
 
 export async function handleTelegramWebhookUpdate(params: {
@@ -784,6 +847,26 @@ export async function handleTelegramWebhookUpdate(params: {
     const parts = data.split(':');
     const action = parts[0];
 
+    if (action === 'st') {
+      const sub = parts[1];
+      if (sub === 'upload') {
+        await answerBotCallback(botToken, cq.id);
+        await enterUploadPrompt(botToken, chatId, senderId, adapter);
+        return { status: 200, body: { ok: true } };
+      }
+      if (sub === 'cancel') {
+        await adapter.clearAdminState(senderId);
+        await editBotMessage(botToken, chatId, messageId, '✅ 已退出当前输入状态。', [
+          [
+            { text: '📤 上传文件', callback_data: 'st:upload' },
+            { text: '📂 文件列表', callback_data: 'l:a:0:-' },
+          ],
+        ]);
+        await answerBotCallback(botToken, cq.id, '已取消');
+        return { status: 200, body: { ok: true } };
+      }
+    }
+
     if (action === 'm') {
       const sub = parts[1];
       if (sub === 'home') {
@@ -825,7 +908,7 @@ export async function handleTelegramWebhookUpdate(params: {
       const items = await adapter.listItems();
       const target = items.find((it) => shortHash16(it.key) === itemId || it.key === itemId);
       if (!target) {
-        await answerBotCallback(botToken, cq.id, '该帖子已被删除或不存在', true);
+        await answerBotCallback(botToken, cq.id, '该文件已被删除或不存在', true);
         return { status: 200, body: { ok: true } };
       }
       const text = formatPostCardText(target, adapter.storageLabel, siteOrigin);
@@ -835,18 +918,81 @@ export async function handleTelegramWebhookUpdate(params: {
       return { status: 200, body: { ok: true } };
     }
 
+    if (action === 'rn' || action === 'ed' || action === 'cc') {
+      const itemId = parts[1] || '';
+      const backCtx = parseBackCtx(parts, 2);
+      const items = await adapter.listItems();
+      const target = items.find((it) => shortHash16(it.key) === itemId || it.key === itemId);
+      if (!target) {
+        await answerBotCallback(botToken, cq.id, '文件不存在或已被删除', true);
+        return { status: 200, body: { ok: true } };
+      }
+
+      const mode =
+        action === 'rn'
+          ? 'awaiting_rename'
+          : action === 'ed'
+            ? 'awaiting_caption'
+            : 'awaiting_category';
+
+      await adapter.setAdminState(senderId, {
+        mode,
+        targetKey: target.key,
+        backFilter: backCtx?.filter,
+        backPage: backCtx?.page,
+        backCatHash: backCtx?.catHash,
+        updatedAt: new Date().toISOString(),
+      });
+
+      const promptText =
+        action === 'rn'
+          ? [
+              '✏️ 请输入新的文件显示名称（将直接展示在前端页面与下载卡片上）：',
+              '',
+              `当前显示名称：${target.title}`,
+              `原始文件名：${target.originalName}`,
+              '',
+              '请直接发送新名称文字：',
+            ].join('\n')
+          : action === 'ed'
+            ? [
+                '📝 请输入新的文件说明文字：',
+                '',
+                `文件名称：${target.title}`,
+                `当前说明：${target.caption || '（暂无说明）'}`,
+                '',
+                '请直接发送新说明文字（发送「清空」可移除说明）：',
+              ].join('\n')
+            : [
+                '🏷 请输入自定义的分类名称（不需要加 # 号）：',
+                '',
+                `文件名称：${target.title}`,
+                `当前分类：#${target.category}`,
+                '',
+                '请直接发送新的分类名称：',
+              ].join('\n');
+
+      await sendBotMessage(botToken, chatId, promptText, {
+        replyMarkup: {
+          inline_keyboard: [[{ text: '❌ 取消编辑', callback_data: 'st:cancel' }]],
+        },
+      });
+      await answerBotCallback(botToken, cq.id, '请在下方输入内容');
+      return { status: 200, body: { ok: true } };
+    }
+
     if (action === 'cm') {
       const itemId = parts[1] || '';
       const backCtx = parseBackCtx(parts, 2);
       const items = await adapter.listItems();
       const target = items.find((it) => shortHash16(it.key) === itemId || it.key === itemId);
       if (!target) {
-        await answerBotCallback(botToken, cq.id, '帖子不存在', true);
+        await answerBotCallback(botToken, cq.id, '文件不存在', true);
         return { status: 200, body: { ok: true } };
       }
       const pickerKb = buildCategoryPickerKeyboard(items, target, backCtx);
       await editBotReplyMarkup(botToken, chatId, messageId, pickerKb);
-      await answerBotCallback(botToken, cq.id, '请选择新分类');
+      await answerBotCallback(botToken, cq.id, '请选择分类');
       return { status: 200, body: { ok: true } };
     }
 
@@ -857,7 +1003,7 @@ export async function handleTelegramWebhookUpdate(params: {
       const items = await adapter.listItems();
       const target = items.find((it) => shortHash16(it.key) === itemId || it.key === itemId);
       if (!target) {
-        await answerBotCallback(botToken, cq.id, '帖子不存在', true);
+        await answerBotCallback(botToken, cq.id, '文件不存在', true);
         return { status: 200, body: { ok: true } };
       }
       const newCategory = getAllCategories(items).find((cat) => shortHash8(cat) === catHash);
@@ -907,7 +1053,7 @@ export async function handleTelegramWebhookUpdate(params: {
         botToken,
         chatId,
         messageId,
-        `🗑 已从 ${adapter.storageLabel} 删除帖子：\n${target.title}\nKey：${target.key}`,
+        `🗑 已从 ${adapter.storageLabel} 删除文件：\n${target.title}\nKey：${target.key}`,
         [
           [
             {
@@ -946,39 +1092,20 @@ export async function handleTelegramWebhookUpdate(params: {
   if (msg.text) {
     const rawCmd = msg.text.trim();
     const cmd = rawCmd.replace(/^(\/[a-zA-Z0-9_]+)@[a-zA-Z0-9_]+/, '$1');
+    const isCommandOrKeyboardBtn = cmd.startsWith('/') || KEYBOARD_BUTTON_LABELS.has(cmd);
 
-    if (msg.reply_to_message && !cmd.startsWith('/')) {
-      const repliedKey = extractKeyFromReplyMessage(
-        msg.reply_to_message.text || msg.reply_to_message.caption
-      );
-      if (repliedKey && isValidKey(repliedKey)) {
-        const parsed = parseCaptionAndCategory(cmd);
-        const existing = await adapter.getItem(repliedKey);
-        if (!existing) {
-          await sendBotMessage(botToken, msg.chat.id, '未找到对应的归档文件，可能已被删除。', {
-            replyToMessageId: msg.message_id,
-          });
-          return { status: 200, body: { ok: true } };
-        }
-        const hasHashTag = /#[\w\u4e00-\u9fff-]+/.test(cmd);
-        const updated = await adapter.updateItemMeta(repliedKey, {
-          ...(parsed.title ? { title: parsed.title } : {}),
-          ...(hasHashTag ? { category: parsed.category } : {}),
-          caption: cmd,
-        });
-        const finalItem = updated || existing;
-        await sendBotMessage(
-          botToken,
-          msg.chat.id,
-          formatPostCardText(finalItem, adapter.storageLabel, siteOrigin, '✅ 帖子信息已更新'),
-          {
-            replyToMessageId: msg.message_id,
-            replyMarkup: {
-              inline_keyboard: buildPostInlineKeyboard(finalItem, siteOrigin),
-            },
-          }
-        );
-        return { status: 200, body: { ok: true, updated: repliedKey } };
+    if (cmd === '/cancel' || cmd === '❌ 取消操作') {
+      await adapter.clearAdminState(senderId);
+      await sendBotMessage(botToken, msg.chat.id, '✅ 已取消当前操作。', {
+        replyToMessageId: msg.message_id,
+        replyMarkup: ADMIN_REPLY_KEYBOARD,
+      });
+      return { status: 200, body: { ok: true } };
+    }
+
+    if (isCommandOrKeyboardBtn) {
+      if (cmd !== '/upload' && cmd !== '📤 上传文件' && cmd !== '🔍 搜索文件') {
+        await adapter.clearAdminState(senderId);
       }
     }
 
@@ -989,7 +1116,7 @@ export async function handleTelegramWebhookUpdate(params: {
         replyToMessageId: msg.message_id,
         replyMarkup: ADMIN_REPLY_KEYBOARD,
       });
-      const secondSend = await sendBotMessage(botToken, msg.chat.id, '⚡ 快捷操作入口：', {
+      const secondSend = await sendBotMessage(botToken, msg.chat.id, '⚡ 快捷管理面板：', {
         replyMarkup: { inline_keyboard: home.inlineKeyboard },
       });
       if (!firstSend.ok || !secondSend.ok) {
@@ -1017,29 +1144,14 @@ export async function handleTelegramWebhookUpdate(params: {
       return { status: 200, body: { ok: true } };
     }
 
-    if (cmd === '/list' || cmd === '📂 媒体列表') {
+    if (cmd === '/upload' || cmd === '📤 上传文件') {
+      await enterUploadPrompt(botToken, msg.chat.id, senderId, adapter, msg.message_id);
+      return { status: 200, body: { ok: true } };
+    }
+
+    if (cmd === '/list' || cmd === '📂 文件列表') {
       const items = await adapter.listItems();
       const panel = buildListPanel(items, 'a', 0, '-');
-      await sendBotMessage(botToken, msg.chat.id, panel.text, {
-        replyToMessageId: msg.message_id,
-        replyMarkup: { inline_keyboard: panel.inlineKeyboard },
-      });
-      return { status: 200, body: { ok: true } };
-    }
-
-    if (cmd === '/images' || cmd === '🖼 仅看图片') {
-      const items = await adapter.listItems();
-      const panel = buildListPanel(items, 'i', 0, '-');
-      await sendBotMessage(botToken, msg.chat.id, panel.text, {
-        replyToMessageId: msg.message_id,
-        replyMarkup: { inline_keyboard: panel.inlineKeyboard },
-      });
-      return { status: 200, body: { ok: true } };
-    }
-
-    if (cmd === '/files' || cmd === '📎 仅看文件') {
-      const items = await adapter.listItems();
-      const panel = buildListPanel(items, 'f', 0, '-');
       await sendBotMessage(botToken, msg.chat.id, panel.text, {
         replyToMessageId: msg.message_id,
         replyMarkup: { inline_keyboard: panel.inlineKeyboard },
@@ -1067,6 +1179,20 @@ export async function handleTelegramWebhookUpdate(params: {
       return { status: 200, body: { ok: true } };
     }
 
+    if (cmd === '🔍 搜索文件' || cmd === '/search') {
+      await adapter.setAdminState(senderId, {
+        mode: 'awaiting_search',
+        updatedAt: new Date().toISOString(),
+      });
+      await sendBotMessage(botToken, msg.chat.id, '🔍 请输入要搜索的文件名称、文件名或分类关键词：', {
+        replyToMessageId: msg.message_id,
+        replyMarkup: {
+          inline_keyboard: [[{ text: '❌ 取消搜索', callback_data: 'st:cancel' }]],
+        },
+      });
+      return { status: 200, body: { ok: true } };
+    }
+
     if (cmd.startsWith('/search ')) {
       const keyword = cmd.slice(8).trim().toLowerCase();
       if (!keyword) {
@@ -1084,7 +1210,7 @@ export async function handleTelegramWebhookUpdate(params: {
           it.caption.toLowerCase().includes(keyword)
       );
       if (matched.length === 0) {
-        await sendBotMessage(botToken, msg.chat.id, `未找到包含「${keyword}」的归档帖子。`, {
+        await sendBotMessage(botToken, msg.chat.id, `未找到包含「${keyword}」的文件。`, {
           replyToMessageId: msg.message_id,
         });
         return { status: 200, body: { ok: true } };
@@ -1112,10 +1238,146 @@ export async function handleTelegramWebhookUpdate(params: {
       return { status: 200, body: { ok: true, deleted: keyToDelete } };
     }
 
+    if (!isCommandOrKeyboardBtn) {
+      const state = await adapter.getAdminState(senderId);
+
+      if (state && state.mode === 'awaiting_search') {
+        await adapter.clearAdminState(senderId);
+        const keyword = rawCmd.toLowerCase();
+        const items = await adapter.listItems();
+        const matched = items.filter(
+          (it) =>
+            it.title.toLowerCase().includes(keyword) ||
+            it.originalName.toLowerCase().includes(keyword) ||
+            it.category.toLowerCase().includes(keyword) ||
+            it.caption.toLowerCase().includes(keyword)
+        );
+        if (matched.length === 0) {
+          await sendBotMessage(botToken, msg.chat.id, `未找到包含「${rawCmd}」的文件。`, {
+            replyToMessageId: msg.message_id,
+          });
+          return { status: 200, body: { ok: true } };
+        }
+        const panel = buildListPanel(matched, 'a', 0, '-');
+        await sendBotMessage(botToken, msg.chat.id, `🔍 搜索「${rawCmd}」结果：\n\n${panel.text}`, {
+          replyToMessageId: msg.message_id,
+          replyMarkup: { inline_keyboard: panel.inlineKeyboard },
+        });
+        return { status: 200, body: { ok: true } };
+      }
+
+      if (
+        state &&
+        state.targetKey &&
+        (state.mode === 'awaiting_rename' ||
+          state.mode === 'awaiting_caption' ||
+          state.mode === 'awaiting_category')
+      ) {
+        const backCtx =
+          state.backFilter !== undefined
+            ? {
+                filter: state.backFilter || 'a',
+                page: state.backPage ?? 0,
+                catHash: state.backCatHash || '-',
+              }
+            : undefined;
+
+        const targetKey = state.targetKey;
+        const mode = state.mode;
+        await adapter.clearAdminState(senderId);
+
+        const existing = await adapter.getItem(targetKey);
+        if (!existing) {
+          await sendBotMessage(botToken, msg.chat.id, '未找到对应文件，可能已被删除。', {
+            replyToMessageId: msg.message_id,
+          });
+          return { status: 200, body: { ok: true } };
+        }
+
+        const patch: { title?: string; category?: string; caption?: string } = {};
+        let headerMsg = '✅ 文件信息已更新';
+        if (mode === 'awaiting_rename') {
+          patch.title = rawCmd.slice(0, 120);
+          headerMsg = `✅ 前端显示名称已更新为：${patch.title}`;
+        } else if (mode === 'awaiting_caption') {
+          patch.caption = rawCmd === '清空' ? '' : rawCmd.slice(0, 500);
+          headerMsg = '✅ 文件说明已更新';
+        } else if (mode === 'awaiting_category') {
+          patch.category = rawCmd.replace(/^#+/, '').trim().slice(0, 40) || '归档';
+          headerMsg = `✅ 分类标签已更新为 #${patch.category}`;
+        }
+
+        const updated = await adapter.updateItemMeta(targetKey, patch);
+        const finalItem = updated || { ...existing, ...patch };
+        await sendBotMessage(
+          botToken,
+          msg.chat.id,
+          formatPostCardText(finalItem, adapter.storageLabel, siteOrigin, headerMsg),
+          {
+            replyToMessageId: msg.message_id,
+            replyMarkup: {
+              inline_keyboard: buildPostInlineKeyboard(finalItem, siteOrigin, backCtx),
+            },
+          }
+        );
+        return { status: 200, body: { ok: true, updated: targetKey } };
+      }
+
+      if (msg.reply_to_message) {
+        const repliedKey = extractKeyFromReplyMessage(
+          msg.reply_to_message.text || msg.reply_to_message.caption
+        );
+        if (repliedKey && isValidKey(repliedKey)) {
+          const parsed = parseCaptionAndCategory(rawCmd);
+          const existing = await adapter.getItem(repliedKey);
+          if (!existing) {
+            await sendBotMessage(botToken, msg.chat.id, '未找到对应的文件，可能已被删除。', {
+              replyToMessageId: msg.message_id,
+            });
+            return { status: 200, body: { ok: true } };
+          }
+          const hasHashTag = /#[\w\u4e00-\u9fff-]+/.test(rawCmd);
+          const updated = await adapter.updateItemMeta(repliedKey, {
+            ...(parsed.title ? { title: parsed.title } : {}),
+            ...(hasHashTag ? { category: parsed.category } : {}),
+            caption: rawCmd,
+          });
+          const finalItem = updated || existing;
+          await sendBotMessage(
+            botToken,
+            msg.chat.id,
+            formatPostCardText(finalItem, adapter.storageLabel, siteOrigin, '✅ 文件信息已更新'),
+            {
+              replyToMessageId: msg.message_id,
+              replyMarkup: {
+                inline_keyboard: buildPostInlineKeyboard(finalItem, siteOrigin),
+              },
+            }
+          );
+          return { status: 200, body: { ok: true, updated: repliedKey } };
+        }
+      }
+
+      if (state && state.mode === 'awaiting_upload') {
+        await sendBotMessage(
+          botToken,
+          msg.chat.id,
+          '当前正处于「📤 上传文件」模式，请发送一个文件（不是纯文字）；如需退出请点击下方取消按钮。',
+          {
+            replyToMessageId: msg.message_id,
+            replyMarkup: {
+              inline_keyboard: [[{ text: '❌ 取消上传', callback_data: 'st:cancel' }]],
+            },
+          }
+        );
+        return { status: 200, body: { ok: true } };
+      }
+    }
+
     await sendBotMessage(
       botToken,
       msg.chat.id,
-      '请直接发送图片、原图文件或文档附件进行发布，或使用下方键盘菜单进行管理。',
+      '请先点击底部「📤 上传文件」再发送文件，或点击「📂 文件列表」管理并编辑已有文件。',
       {
         replyToMessageId: msg.message_id,
         replyMarkup: ADMIN_REPLY_KEYBOARD,
@@ -1124,28 +1386,33 @@ export async function handleTelegramWebhookUpdate(params: {
     return { status: 200, body: { ok: true } };
   }
 
-  let fileId = '';
-  let originalFilename = '';
-  let contentType = '';
-  let width: number | undefined;
-  let height: number | undefined;
-
-  if (msg.photo && msg.photo.length > 0) {
-    const largest = msg.photo[msg.photo.length - 1];
-    fileId = largest.file_id;
-    width = largest.width;
-    height = largest.height;
-    originalFilename = `telegram-photo-${msg.message_id}.jpg`;
-    contentType = 'image/jpeg';
-  } else {
-    const attachment = msg.document || msg.video || msg.audio;
-    if (!attachment) {
-      return { status: 200, body: { ok: true, ignored: true } };
-    }
-    fileId = attachment.file_id;
-    originalFilename = sanitizeFilename(attachment.file_name || `telegram-file-${msg.message_id}`);
-    contentType = attachment.mime_type || guessMimeFromFilename(originalFilename);
+  // Reject compressed album photos: file-only upload policy
+  if (msg.photo && msg.photo.length > 0 && !msg.document) {
+    await sendBotMessage(
+      botToken,
+      msg.chat.id,
+      [
+        '⚠️ 本站仅支持上传文件，不接收压缩相册图片。',
+        '请点击「📤 上传文件」后，选择「文件（Document / 原文件）」方式发送。',
+      ].join('\n'),
+      {
+        replyToMessageId: msg.message_id,
+        replyMarkup: ADMIN_REPLY_KEYBOARD,
+      }
+    );
+    return { status: 200, body: { ok: true, ignoredPhoto: true } };
   }
+
+  const attachment = msg.document || msg.video || msg.audio;
+  if (!attachment) {
+    return { status: 200, body: { ok: true, ignored: true } };
+  }
+
+  const fileId = attachment.file_id;
+  const originalFilename = sanitizeFilename(
+    attachment.file_name || `telegram-file-${msg.message_id}`
+  );
+  const contentType = attachment.mime_type || guessMimeFromFilename(originalFilename);
 
   const cleanToken = normalizeBotToken(botToken);
   const getFileResp = await fetch(
@@ -1183,6 +1450,8 @@ export async function handleTelegramWebhookUpdate(params: {
     return { status: 413, body: { ok: false, error: 'File too large' } };
   }
 
+  await adapter.clearAdminState(senderId);
+
   const savedItem = await adapter.putItem({
     bytes: fileBytes,
     originalName: originalFilename,
@@ -1190,8 +1459,6 @@ export async function handleTelegramWebhookUpdate(params: {
     caption: msg.caption || '',
     uploaderId: senderId,
     uploaderUsername: msg.from.username ? `@${msg.from.username}` : msg.from.first_name || senderId,
-    width,
-    height,
   });
 
   await sendBotMessage(
@@ -1201,7 +1468,7 @@ export async function handleTelegramWebhookUpdate(params: {
       savedItem,
       adapter.storageLabel,
       siteOrigin,
-      `✅ 已发布至 ${adapter.storageLabel}`
+      `✅ 文件已上传至 ${adapter.storageLabel} 并展示在前端页面`
     ),
     {
       replyToMessageId: msg.message_id,

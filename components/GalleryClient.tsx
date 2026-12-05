@@ -207,13 +207,13 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <div>
               <p className="text-xs text-zinc-400 font-mono-data tracking-wide">
-                公开影像馆藏 · {items.length} 件文件 · {formatBytes(totalBytes)}
+                公开文件归档 · {items.length} 份文件 · {formatBytes(totalBytes)}
               </p>
               <h1
                 className="mt-2 font-serif-editorial text-3xl sm:text-4xl font-semibold tracking-tight text-zinc-50"
                 style={{ textWrap: 'balance' }}
               >
-                光影归档
+                文件归档
               </h1>
             </div>
 
@@ -223,7 +223,7 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
                 <button
                   type="button"
                   onClick={() => setViewMode('gallery')}
-                  aria-label="画廊视图"
+                  aria-label="卡片视图"
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                     viewMode === 'gallery'
                       ? 'bg-zinc-800 text-zinc-50'
@@ -231,7 +231,7 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
                   }`}
                 >
                   <LayoutGrid className="w-3.5 h-3.5" />
-                  <span>画廊</span>
+                  <span>卡片</span>
                 </button>
                 <button
                   type="button"
@@ -357,7 +357,7 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
               <p className="mt-1.5 text-sm text-zinc-400">
                 {searchQuery || filterType !== 'all' || activeCategory !== '全部'
                   ? '请尝试清除搜索关键词或切换筛选条件。'
-                  : '上传图片或文件后，将自动在此处展示并提供原文件下载。'}
+                  : '在 Telegram 机器人点击「上传文件」并发送文件后，将自动展示在此处并提供下载。'}
               </p>
               {(searchQuery || filterType !== 'all' || activeCategory !== '全部') && (
                 <button
@@ -672,7 +672,7 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
 
       <footer className="border-t border-zinc-900">
         <div className="max-w-[1380px] mx-auto px-5 sm:px-8 lg:px-12 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-zinc-500">
-          <span>光影归档 · 原件浏览与下载</span>
+          <span>文件归档 · 在线浏览与原文件下载</span>
           <a href="#top" className="hover:text-zinc-200 transition-colors">
             回到顶部
           </a>

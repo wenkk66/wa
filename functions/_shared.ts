@@ -356,6 +356,49 @@ export async function updateStoredMediaMeta(
   return null;
 }
 
+export interface StoredBotAdminState {
+  mode:
+    | 'awaiting_upload'
+    | 'awaiting_rename'
+    | 'awaiting_caption'
+    | 'awaiting_category'
+    | 'awaiting_search';
+  targetKey?: string;
+  backFilter?: string;
+  backPage?: number;
+  backCatHash?: string;
+  updatedAt: string;
+}
+
+export async function readBotAdminState(
+  env: Env,
+  adminId: string
+): Promise<StoredBotAdminState | null> {
+  if (!/^\d+$/.test(adminId)) return null;
+  return readSystemJson<StoredBotAdminState>(env, `_system/tg-state-${adminId}.json`);
+}
+
+export async function writeBotAdminState(
+  env: Env,
+  adminId: string,
+  state: StoredBotAdminState
+): Promise<void> {
+  if (!/^\d+$/.test(adminId)) return;
+  await writeSystemJson(env, `_system/tg-state-${adminId}.json`, state);
+}
+
+export async function clearBotAdminState(env: Env, adminId: string): Promise<void> {
+  if (!/^\d+$/.test(adminId)) return;
+  const key = `_system/tg-state-${adminId}.json`;
+  if (env.MEDIA_BUCKET) {
+    await env.MEDIA_BUCKET.delete(key);
+    return;
+  }
+  if (env.MEDIA_KV) {
+    await env.MEDIA_KV.delete(key);
+  }
+}
+
 async function readSystemJson<T>(env: Env, key: string): Promise<T | null> {
   if (env.MEDIA_BUCKET) {
     const obj = await env.MEDIA_BUCKET.get(key);

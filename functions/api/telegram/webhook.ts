@@ -1,5 +1,6 @@
 import type { PagesFunction } from '../../_types';
 import {
+  clearBotAdminState,
   deleteStoredMedia,
   generateObjectKey,
   getStorageBackend,
@@ -9,9 +10,11 @@ import {
   parseAdminIds,
   parseCaptionAndCategory,
   putStoredMedia,
+  readBotAdminState,
   sanitizeFilename,
   timingSafeEqualStr,
   updateStoredMediaMeta,
+  writeBotAdminState,
 } from '../../_shared';
 import {
   fetchTelegramWebhookDiagnostic,
@@ -116,6 +119,9 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
         ...(height ? { height: String(height) } : {}),
       });
     },
+    getAdminState: async (adminId) => readBotAdminState(env, adminId),
+    setAdminState: async (adminId, state) => writeBotAdminState(env, adminId, state),
+    clearAdminState: async (adminId) => clearBotAdminState(env, adminId),
   };
 
   const result = await handleTelegramWebhookUpdate({
