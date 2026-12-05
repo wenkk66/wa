@@ -86,7 +86,12 @@ export interface KVNamespace {
   }): Promise<KVListResult<M>>;
 }
 
+export interface AssetsFetcher {
+  fetch(request: Request | string): Promise<Response>;
+}
+
 export interface Env {
+  ASSETS?: AssetsFetcher;
   MEDIA_BUCKET?: R2Bucket;
   MEDIA_KV?: KVNamespace;
   TELEGRAM_BOT_TOKEN?: string;

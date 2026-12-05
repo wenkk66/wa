@@ -1,77 +1,55 @@
-# 环境变量与 Cloudflare 存储绑定配置说明 (`ENVIRONMENT.md`)
+# 环境变量与 Cloudflare 部署配置说明 (`ENVIRONMENT.md`)
 
-所有敏感变量与存储绑定均在 **Cloudflare Pages 控制台**中配置，**无需在 GitHub 仓库中保存任何真实变量值或 `wrangler.toml`**。
-
----
-
-## 一、没有信用卡？直接使用 Cloudflare KV（完全免费 · 无需绑卡）
-
-由于 Cloudflare R2 开通前需要验证信用卡或 PayPal，如果你没有信用卡，**本项目已原生兼容 Cloudflare Workers KV**！
-
-- **无需信用卡**：在 Cloudflare 免费套餐内即可直接创建 KV，不需要任何支付方式。
-- **免费额度**：总容量 **1 GB**、单文件上限 **25 MB**（完整覆盖 Telegram Bot API 的 20 MB 文件下载上限）、每日 10 万次读取与 1,000 次写入。
-- **零代码改动**：后端 `/functions` 会自动检测绑定——有 `MEDIA_BUCKET` 用 R2，没有则自动使用 `MEDIA_KV`！
-
-### 绑定 KV 存储步骤（免信用卡）
-1. 登录 [Cloudflare Dashboard](https://dash.cloudflare.com/) → 左侧菜单 **Storage & Databases** → **KV** → **Create a namespace**（名称可填 `media-archive`）。
-2. 进入你的 Pages 项目 → **Settings** → **Functions** → **KV namespace bindings**（或 **Bindings** → **Add** → **KV namespace**）。
-3. 为 **Production** 与 **Preview** 环境添加绑定：
-
-| Variable name（变量名） | KV namespace | 说明 |
-| :--- | :--- | :--- |
-| `MEDIA_KV` | 选择你创建的 `media-archive` | **无需信用卡**，直接存放图片/文件及元数据 |
-
-> 如果以后绑定了信用卡并开通了 R2，只需改为在 **R2 bucket bindings** 中绑定变量名 `MEDIA_BUCKET` 即可，代码会自动优先使用 R2。
+所有敏感变量与存储绑定均在 **Cloudflare 控制台**中配置，**无需在 GitHub 仓库中保存 `wrangler.toml` 或任何真实变量值**。
 
 ---
 
-## 二、Cloudflare Pages 构建设置（GitHub 拉取部署）
+## 一、Cloudflare 构建与部署配置（新版合并后的 Workers 界面）
+
+如果你在 Cloudflare 后台连接 GitHub 后看到的是带有「**构建命令** + **部署命令** + **根目录**」的界面，请按如下填写：
 
 | 设置项 | 填写值 | 说明 |
 | :--- | :--- | :--- |
-| **Framework preset** | `None` | 使用自定义静态导出命令并保留 `/functions` |
-| **Build command** | `npm run build:cf` | 导出前端静态文件至 `out/`，并启用 `/functions/api/*` |
-| **Build output directory** | `out` | 静态输出目录 |
-| **Root directory** | `/`（留空） | 仓库根目录 |
+| **构建命令** | `npm run build:cf` | 导出前端静态网页至 `out` 目录 |
+| **部署命令** | `npx wrangler deploy worker.ts --assets=./out --compatibility-date=2025-05-01 --name=你的Worker名称` | 将 `worker.ts` 后端接口与 `out` 静态网页一同部署（请把 `你的Worker名称` 替换为你在 Cloudflare 页面左上角看到的当前项目名称） |
+| **根目录** | **留空** | 代码位于仓库最外层时留空；若整个项目被包在子文件夹 `xxx` 内，才填 `xxx` |
 
 ---
 
-## 三、环境变量配置（Cloudflare 控制台 Settings → Environment variables）
+## 二、免信用卡存储绑定（Cloudflare KV）
 
-建议以下变量均选择 **Encrypt（加密为 Secret）**，配置完成后重新触发一次部署生效。
+如果没有信用卡无法开通 R2，可以直接使用 **Cloudflare KV**（免费套餐包含，**完全无需绑卡**，单文件上限 25MB、总容量 1GB）：
 
-### 1. `TELEGRAM_BOT_TOKEN`（必填 · Secret）
-- **说明**：Telegram Bot API Token，用于拉取管理员发送的原图/文件流并回复上传结果。
-- **获取方式**：在 Telegram 中联系 `@BotFather`，发送 `/newbot` 创建机器人获取。
-- **格式示例**：`1234567890:AAHxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`
+1. 在 Cloudflare 控制台左侧 **存储和数据库 → KV** 创建一个命名空间（例如 `media-archive`）。
+2. 进入你的项目 → **设置 → 绑定（Bindings） → 添加 → KV 命名空间**：
+   - **变量名称**：`MEDIA_KV`
+   - **KV 命名空间**：选择刚才创建的 `media-archive`
 
-### 2. `TELEGRAM_WEBHOOK_SECRET`（必填 · Secret）
-- **说明**：Webhook 请求校验密钥。服务端通过常量时间比对验证请求头 `X-Telegram-Bot-Api-Secret-Token`，防止未授权请求。
-- **生成方式**：任意 32~64 位随机字符串（仅含字母、数字、`_`、`-`），例如运行 `openssl rand -hex 24`。
-- **注意**：调用 Telegram `setWebhook` 时，`secret_token` 参数必须与此值完全一致。
-
-### 3. `TELEGRAM_ADMIN_IDS`（必填 · Text / Secret）
-- **说明**：允许通过 Bot 上传图片、文件及执行管理命令的 Telegram 用户数字 ID 白名单。
-- **获取方式**：在 Telegram 中向 `@userinfobot` 发送任意消息查看 `Id`。
-- **格式示例**：单个管理员填 `123456789`；多个管理员用英文逗号分隔：`123456789,987654321`（不要加空格或 `@`）。
-
-### 4. `ADMIN_PASSCODE`（建议配置 · Secret）
-- **说明**：用于保护 `POST /api/media` 与 `DELETE /api/media/[key]` 管理接口的访问密码。
-
-### 5. `NODE_VERSION`（可选 · Build Variable）
-- **说明**：指定构建环境 Node.js 版本，建议填写 `20`。
+> 若以后开通了 R2，可改为添加 R2 存储桶绑定，变量名称填 `MEDIA_BUCKET`，后端会自动优先使用 R2。
 
 ---
 
-## 四、注册 Telegram Bot Webhook
+## 三、环境变量配置（在 Cloudflare 控制台「变量和机密」中填写）
 
-部署完成并配置好 `MEDIA_KV`（或 `MEDIA_BUCKET`）与上述环境变量后，在本地终端执行一次以下命令：
+全部勾选加密为 **机密（Secret）**，保存后重新部署生效：
+
+1. **`TELEGRAM_BOT_TOKEN`（必填）**：在 Telegram 找 `@BotFather` 发送 `/newbot` 创建机器人获得的令牌。
+2. **`TELEGRAM_WEBHOOK_SECRET`（必填）**：自定义 32~64 位随机英文数字字符串（用于校验 Telegram Webhook 请求来源）。
+3. **`TELEGRAM_ADMIN_IDS`（必填）**：允许上传图片/文件的管理员 Telegram 纯数字账号 ID（找 `@userinfobot` 获取，多个用英文逗号隔开）。
+4. **`ADMIN_PASSCODE`（建议配置）**：保护管理接口的访问密码。
+5. **`NODE_VERSION`（可选）**：构建环境 Node.js 版本，建议填 `20`。
+
+---
+
+## 四、绑定 Telegram Webhook
+
+部署完成后，在本地终端或任意接口工具执行一次请求即可生效：
 
 ```bash
 curl -X POST "https://api.telegram.org/bot<你的TELEGRAM_BOT_TOKEN>/setWebhook" \
   -H "Content-Type: application/json" \
   -d '{
-    "url": "https://<你的Pages域名>/api/telegram/webhook",
+    "url": "https://<你的Cloudflare访问域名>/api/telegram/webhook",
     "secret_token": "<你的TELEGRAM_WEBHOOK_SECRET>",
     "allowed_updates": ["message"]
   }'
@@ -79,9 +57,9 @@ curl -X POST "https://api.telegram.org/bot<你的TELEGRAM_BOT_TOKEN>/setWebhook"
 
 ---
 
-## 五、Telegram Bot 可用指令
+## 五、Telegram Bot 管理员指令
 
-- **直接发送图片或文件**：自动保存并在网站展示（附言中的 `#分类名称` 会自动识别为分类标签）。
-- **`/list`**：查看最近归档的 10 个文件与对应的 `Key`。
-- **`/delete <key>`**：永久删除指定文件。
-- **`/help`**：查看使用说明。
+- **直接发送图片或文件**：自动保存至存储空间并在网站展示（附言中的 `#分类名` 会自动作为分类标签）。
+- **`/list`**：查看最近上传的 10 个文件及其 `Key`。
+- **`/delete <key>`**：删除指定文件。
+- **`/help`**：查看指令说明。
