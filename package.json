@@ -6,6 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "build:cf": "node scripts/build-cf-pages.mjs",
+    "deploy:cf": "node scripts/deploy-cf-worker.mjs",
     "start": "next start",
     "lint": "eslint .",
     "clean": "next clean"

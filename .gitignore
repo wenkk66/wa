@@ -9,3 +9,4 @@ coverage/
 .r2-local-bucket/
 .tmp-app-api/
 .wrangler/
+.wrangler.deploy.json
