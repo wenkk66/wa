@@ -68,6 +68,27 @@ function guessMimeFromFilename(filename: string): string {
   return 'application/octet-stream';
 }
 
+export async function GET() {
+  const missing: string[] = [];
+  if (!process.env.TELEGRAM_BOT_TOKEN?.trim()) missing.push('TELEGRAM_BOT_TOKEN');
+  if (!process.env.TELEGRAM_WEBHOOK_SECRET?.trim()) missing.push('TELEGRAM_WEBHOOK_SECRET');
+  if (parseTelegramAdminIds(process.env.TELEGRAM_ADMIN_IDS).size === 0) {
+    missing.push('TELEGRAM_ADMIN_IDS');
+  }
+
+  return NextResponse.json({
+    ok: missing.length === 0,
+    endpoint: 'telegram-webhook',
+    storage: 'local',
+    configured: missing.length === 0,
+    missing,
+    message:
+      missing.length === 0
+        ? 'Webhook 接口已就绪，请通过 Telegram setWebhook（POST）推送消息。'
+        : `接口已连通，但尚缺少配置：${missing.join('、')}`,
+  });
+}
+
 export async function POST(req: NextRequest) {
   const botToken = process.env.TELEGRAM_BOT_TOKEN?.trim();
   const webhookSecret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim();

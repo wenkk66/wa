@@ -4,7 +4,10 @@ import {
   onRequestDelete as mediaItemDelete,
   onRequestGet as mediaItemGet,
 } from './functions/api/media/[key]';
-import { onRequestPost as telegramWebhookPost } from './functions/api/telegram/webhook';
+import {
+  onRequestGet as telegramWebhookGet,
+  onRequestPost as telegramWebhookPost,
+} from './functions/api/telegram/webhook';
 import {
   onRequestGet as adminAuthGet,
   onRequestPost as adminAuthPost,
@@ -32,17 +35,20 @@ const worker = {
     ctx: { waitUntil(promise: Promise<unknown>): void }
   ): Promise<Response> {
     const url = new URL(request.url);
-    const { pathname } = url;
+    const normalizedPath =
+      url.pathname.length > 1 && url.pathname.endsWith('/')
+        ? url.pathname.slice(0, -1)
+        : url.pathname;
     const method = request.method.toUpperCase();
 
-    if (pathname === '/api/media') {
+    if (normalizedPath === '/api/media') {
       if (method === 'GET') return mediaListGet(createContext(request, env, ctx));
       if (method === 'POST') return mediaListPost(createContext(request, env, ctx));
       return new Response('Method Not Allowed', { status: 405 });
     }
 
-    if (pathname.startsWith('/api/media/')) {
-      const key = pathname.slice('/api/media/'.length);
+    if (normalizedPath.startsWith('/api/media/')) {
+      const key = normalizedPath.slice('/api/media/'.length);
       if (method === 'GET') {
         return mediaItemGet(createContext(request, env, ctx, { key }));
       }
@@ -52,12 +58,13 @@ const worker = {
       return new Response('Method Not Allowed', { status: 405 });
     }
 
-    if (pathname === '/api/telegram/webhook') {
+    if (normalizedPath === '/api/telegram/webhook') {
+      if (method === 'GET') return telegramWebhookGet(createContext(request, env, ctx));
       if (method === 'POST') return telegramWebhookPost(createContext(request, env, ctx));
       return new Response('Method Not Allowed', { status: 405 });
     }
 
-    if (pathname === '/api/admin/auth') {
+    if (normalizedPath === '/api/admin/auth') {
       if (method === 'GET') return adminAuthGet(createContext(request, env, ctx));
       if (method === 'POST') return adminAuthPost(createContext(request, env, ctx));
       return new Response('Method Not Allowed', { status: 405 });
