@@ -60,10 +60,18 @@ for (const key of RUNTIME_SECRET_KEYS) {
 }
 const secretKeysToSync = Object.keys(buildProvidedSecrets);
 
+const outDir = path.resolve(process.cwd(), 'out');
 const tempConfigPath = path.resolve(process.cwd(), '.wrangler.deploy.json');
 const tempSecretsPath = path.resolve(process.cwd(), '.wrangler.secrets.env');
 
 try {
+  if (!fs.existsSync(outDir)) {
+    console.log('[deploy:cf] 未检测到 out 目录，自动执行 scripts/build-cf-pages.mjs 导出静态资源...');
+    execFileSync('node', ['scripts/build-cf-pages.mjs'], {
+      stdio: 'inherit',
+    });
+  }
+
   fs.writeFileSync(tempConfigPath, JSON.stringify(config, null, 2), 'utf8');
 
   console.log(`[deploy:cf] 目标 Worker: ${workerName}`);
