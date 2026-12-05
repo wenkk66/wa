@@ -1,31 +1,38 @@
-# 环境变量与 Cloudflare Pages 配置说明 (`ENVIRONMENT.md`)
+# 环境变量与 Cloudflare 存储绑定配置说明 (`ENVIRONMENT.md`)
 
-所有敏感变量与 R2 存储桶绑定均在 **Cloudflare Pages 控制台**中配置，**无需在 GitHub 仓库中保存 `wrangler.toml` 或任何真实变量值**。
+所有敏感变量与存储绑定均在 **Cloudflare Pages 控制台**中配置，**无需在 GitHub 仓库中保存任何真实变量值或 `wrangler.toml`**。
 
 ---
 
-## 一、Cloudflare Pages 构建设置
+## 一、没有信用卡？直接使用 Cloudflare KV（完全免费 · 无需绑卡）
 
-在 Cloudflare Dashboard 连接 GitHub 仓库后，构建参数填写如下：
+由于 Cloudflare R2 开通前需要验证信用卡或 PayPal，如果你没有信用卡，**本项目已原生兼容 Cloudflare Workers KV**！
+
+- **无需信用卡**：在 Cloudflare 免费套餐内即可直接创建 KV，不需要任何支付方式。
+- **免费额度**：总容量 **1 GB**、单文件上限 **25 MB**（完整覆盖 Telegram Bot API 的 20 MB 文件下载上限）、每日 10 万次读取与 1,000 次写入。
+- **零代码改动**：后端 `/functions` 会自动检测绑定——有 `MEDIA_BUCKET` 用 R2，没有则自动使用 `MEDIA_KV`！
+
+### 绑定 KV 存储步骤（免信用卡）
+1. 登录 [Cloudflare Dashboard](https://dash.cloudflare.com/) → 左侧菜单 **Storage & Databases** → **KV** → **Create a namespace**（名称可填 `media-archive`）。
+2. 进入你的 Pages 项目 → **Settings** → **Functions** → **KV namespace bindings**（或 **Bindings** → **Add** → **KV namespace**）。
+3. 为 **Production** 与 **Preview** 环境添加绑定：
+
+| Variable name（变量名） | KV namespace | 说明 |
+| :--- | :--- | :--- |
+| `MEDIA_KV` | 选择你创建的 `media-archive` | **无需信用卡**，直接存放图片/文件及元数据 |
+
+> 如果以后绑定了信用卡并开通了 R2，只需改为在 **R2 bucket bindings** 中绑定变量名 `MEDIA_BUCKET` 即可，代码会自动优先使用 R2。
+
+---
+
+## 二、Cloudflare Pages 构建设置（GitHub 拉取部署）
 
 | 设置项 | 填写值 | 说明 |
 | :--- | :--- | :--- |
 | **Framework preset** | `None` | 使用自定义静态导出命令并保留 `/functions` |
-| **Build command** | `npm run build:cf` | 导出前端静态文件至 `out/`，并自动启用 `/functions/api/*` |
+| **Build command** | `npm run build:cf` | 导出前端静态文件至 `out/`，并启用 `/functions/api/*` |
 | **Build output directory** | `out` | 静态输出目录 |
 | **Root directory** | `/`（留空） | 仓库根目录 |
-
----
-
-## 二、R2 存储桶绑定（Cloudflare 控制台设置）
-
-1. 在 Cloudflare Dashboard → **R2 Object Storage** 创建一个存储桶（桶名可自定，例如 `my-media-bucket`）。
-2. 进入你的 Pages 项目 → **Settings** → **Functions** → **R2 bucket bindings**（或 **Bindings** → **Add** → **R2 bucket**）。
-3. 为 **Production**（以及需要的 **Preview**）环境添加绑定：
-
-| Variable name（变量名） | R2 bucket（存储桶） | 说明 |
-| :--- | :--- | :--- |
-| `MEDIA_BUCKET` | 选择你创建的 R2 存储桶 | 必须严格命名为 `MEDIA_BUCKET`，用于保存文件及元数据 |
 
 ---
 
@@ -41,7 +48,7 @@
 ### 2. `TELEGRAM_WEBHOOK_SECRET`（必填 · Secret）
 - **说明**：Webhook 请求校验密钥。服务端通过常量时间比对验证请求头 `X-Telegram-Bot-Api-Secret-Token`，防止未授权请求。
 - **生成方式**：任意 32~64 位随机字符串（仅含字母、数字、`_`、`-`），例如运行 `openssl rand -hex 24`。
-- **注意**：后续调用 Telegram `setWebhook` 时，`secret_token` 参数必须与此值完全一致。
+- **注意**：调用 Telegram `setWebhook` 时，`secret_token` 参数必须与此值完全一致。
 
 ### 3. `TELEGRAM_ADMIN_IDS`（必填 · Text / Secret）
 - **说明**：允许通过 Bot 上传图片、文件及执行管理命令的 Telegram 用户数字 ID 白名单。
@@ -58,7 +65,7 @@
 
 ## 四、注册 Telegram Bot Webhook
 
-Cloudflare Pages 部署完成并配置好以上绑定与环境变量后，在本地终端执行一次以下命令：
+部署完成并配置好 `MEDIA_KV`（或 `MEDIA_BUCKET`）与上述环境变量后，在本地终端执行一次以下命令：
 
 ```bash
 curl -X POST "https://api.telegram.org/bot<你的TELEGRAM_BOT_TOKEN>/setWebhook" \
@@ -74,7 +81,7 @@ curl -X POST "https://api.telegram.org/bot<你的TELEGRAM_BOT_TOKEN>/setWebhook"
 
 ## 五、Telegram Bot 可用指令
 
-- **直接发送图片或文件**：自动保存至 Cloudflare R2 并在网站展示（附言中的 `#分类名称` 会自动识别为分类标签）。
-- **`/list`**：查看 R2 中最近归档的 10 个文件与对应的 `Key`。
-- **`/delete <key>`**：从 R2 存储空间永久删除指定文件。
+- **直接发送图片或文件**：自动保存并在网站展示（附言中的 `#分类名称` 会自动识别为分类标签）。
+- **`/list`**：查看最近归档的 10 个文件与对应的 `Key`。
+- **`/delete <key>`**：永久删除指定文件。
 - **`/help`**：查看使用说明。

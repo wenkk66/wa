@@ -35,13 +35,13 @@ function formatBytes(bytes: number): string {
 function formatDate(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  return new Intl.DateTimeFormat('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(date);
+  const cst = new Date(date.getTime() + 8 * 60 * 60 * 1000);
+  const y = cst.getUTCFullYear();
+  const m = String(cst.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(cst.getUTCDate()).padStart(2, '0');
+  const hh = String(cst.getUTCHours()).padStart(2, '0');
+  const mm = String(cst.getUTCMinutes()).padStart(2, '0');
+  return `${y}/${m}/${d} ${hh}:${mm}`;
 }
 
 function getFileExt(name: string): string {
@@ -165,76 +165,8 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
 
   return (
     <div id="top" className="min-h-screen flex flex-col bg-[#FAFAFA] text-zinc-950">
-      {/* Top Bar Contract: 3 zones separated by gap-8 */}
-      <header className="sticky top-0 z-30 bg-[#FAFAFA]/90 backdrop-blur-md border-b border-zinc-200">
-        <div className="max-w-[1360px] mx-auto px-6 lg:px-10 h-16 flex items-center justify-between gap-8">
-          {/* Zone 1: Single-line Brand Wordmark */}
-          <a
-            href="#top"
-            onClick={() => {
-              setFilterType('all');
-              setActiveCategory('全部');
-              setSearchQuery('');
-            }}
-            className="font-display text-lg font-bold tracking-tight text-zinc-950 whitespace-nowrap shrink-0"
-          >
-            光影归档
-          </a>
-
-          {/* Zone 2: Clean Typography Filter Links */}
-          <nav className="hidden md:flex items-center gap-7 text-sm font-medium">
-            <button
-              type="button"
-              onClick={() => setFilterType('all')}
-              className={`transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                filterType === 'all'
-                  ? 'text-zinc-950 underline underline-offset-8 decoration-2 decoration-[#2563EB]'
-                  : 'text-zinc-600 hover:text-zinc-950'
-              }`}
-            >
-              全部作品
-            </button>
-            <button
-              type="button"
-              onClick={() => setFilterType('image')}
-              className={`transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                filterType === 'image'
-                  ? 'text-zinc-950 underline underline-offset-8 decoration-2 decoration-[#2563EB]'
-                  : 'text-zinc-600 hover:text-zinc-950'
-              }`}
-            >
-              高清影像
-            </button>
-            <button
-              type="button"
-              onClick={() => setFilterType('file')}
-              className={`transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                filterType === 'file'
-                  ? 'text-zinc-950 underline underline-offset-8 decoration-2 decoration-[#2563EB]'
-                  : 'text-zinc-600 hover:text-zinc-950'
-              }`}
-            >
-              文档附件
-            </button>
-          </nav>
-
-          {/* Zone 3: 1 Primary Action */}
-          <div className="flex items-center shrink-0">
-            <button
-              type="button"
-              onClick={() => void fetchMedia()}
-              disabled={isRefreshing}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-zinc-950 rounded-lg hover:bg-zinc-800 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-              <span>{isRefreshing ? '同步中' : '刷新画廊'}</span>
-            </button>
-          </div>
-        </div>
-      </header>
-
       <main className="flex-1 max-w-[1360px] w-full mx-auto px-6 lg:px-10 py-10">
-        {/* Clean Gallery Header & Controls */}
+        {/* Clean Gallery Header & Controls (No Sticky Top Banner) */}
         <section aria-label="归档筛选与检索" className="pb-8 border-b border-zinc-200">
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
             <div>
@@ -242,7 +174,7 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
                 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-zinc-950"
                 style={{ textWrap: 'balance' }}
               >
-                公开影像与原件归档
+                光影归档
               </h1>
               <p className="mt-2 text-xs text-zinc-500 font-mono-data">
                 共 {items.length} 项文件 · 总体积 {formatBytes(totalBytes)} · 点击任意图片查看大图或下载原文件
@@ -250,13 +182,15 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
-              {/* Mobile type tabs */}
-              <div className="flex md:hidden items-center gap-1 p-1 bg-zinc-200/70 rounded-xl">
+              {/* Type tabs */}
+              <div className="flex items-center gap-1 p-1 bg-zinc-200/70 rounded-xl">
                 <button
                   type="button"
                   onClick={() => setFilterType('all')}
                   className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                    filterType === 'all' ? 'bg-white text-zinc-950 shadow-xs' : 'text-zinc-600'
+                    filterType === 'all'
+                      ? 'bg-white text-zinc-950 shadow-xs'
+                      : 'text-zinc-600 hover:text-zinc-950'
                   }`}
                 >
                   全部
@@ -265,7 +199,9 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
                   type="button"
                   onClick={() => setFilterType('image')}
                   className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                    filterType === 'image' ? 'bg-white text-zinc-950 shadow-xs' : 'text-zinc-600'
+                    filterType === 'image'
+                      ? 'bg-white text-zinc-950 shadow-xs'
+                      : 'text-zinc-600 hover:text-zinc-950'
                   }`}
                 >
                   影像
@@ -274,7 +210,9 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
                   type="button"
                   onClick={() => setFilterType('file')}
                   className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                    filterType === 'file' ? 'bg-white text-zinc-950 shadow-xs' : 'text-zinc-600'
+                    filterType === 'file'
+                      ? 'bg-white text-zinc-950 shadow-xs'
+                      : 'text-zinc-600 hover:text-zinc-950'
                   }`}
                 >
                   文件
@@ -308,9 +246,19 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="搜索标题、文件名或分类..."
                   aria-label="搜索归档文件"
-                  className="pl-9 pr-3 py-2 text-xs bg-white border border-zinc-200 rounded-xl w-56 sm:w-64 text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:border-[#2563EB]"
+                  className="pl-9 pr-3 py-2 text-xs bg-white border border-zinc-200 rounded-xl w-52 sm:w-60 text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:border-[#2563EB]"
                 />
               </div>
+
+              <button
+                type="button"
+                onClick={() => void fetchMedia()}
+                disabled={isRefreshing}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-zinc-950 rounded-xl hover:bg-zinc-800 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB]"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+                <span>{isRefreshing ? '同步中' : '刷新'}</span>
+              </button>
             </div>
           </div>
         </section>

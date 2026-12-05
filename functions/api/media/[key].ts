@@ -1,7 +1,17 @@
 import type { Env, PagesFunction } from '../../_types';
-import { isValidObjectKey, sanitizeFilename, verifyAdminRequest } from '../../_shared';
+import {
+  deleteStoredMedia,
+  getStorageBackend,
+  getStoredMedia,
+  isValidObjectKey,
+  verifyAdminRequest,
+} from '../../_shared';
 
 export const onRequestGet: PagesFunction<Env, 'key'> = async ({ request, env, params }) => {
+  if (!getStorageBackend(env)) {
+    return Response.json({ ok: false, error: '尚未绑定存储空间。' }, { status: 503 });
+  }
+
   const rawKey = Array.isArray(params.key) ? params.key[0] : params.key;
   const key = decodeURIComponent(rawKey || '');
 
@@ -9,23 +19,17 @@ export const onRequestGet: PagesFunction<Env, 'key'> = async ({ request, env, pa
     return Response.json({ ok: false, error: '无效的文件路径。' }, { status: 400 });
   }
 
-  const object = await env.MEDIA_BUCKET.get(key);
-  if (!object) {
+  const found = await getStoredMedia(env, key);
+  if (!found) {
     return Response.json({ ok: false, error: '文件不存在。' }, { status: 404 });
   }
 
   const url = new URL(request.url);
   const forceDownload = url.searchParams.get('download') === '1';
-  const originalName = sanitizeFilename(object.customMetadata?.originalName || key);
-  const contentType =
-    object.httpMetadata?.contentType ||
-    object.customMetadata?.contentType ||
-    'application/octet-stream';
-
   const headers = new Headers();
-  headers.set('Content-Type', forceDownload ? 'application/octet-stream' : contentType);
-  headers.set('Content-Length', String(object.size));
-  headers.set('ETag', object.httpEtag);
+  headers.set('Content-Type', forceDownload ? 'application/octet-stream' : found.contentType);
+  headers.set('Content-Length', String(found.size));
+  if (found.etag) headers.set('ETag', found.etag);
   headers.set('X-Content-Type-Options', 'nosniff');
   headers.set(
     'Cache-Control',
@@ -33,26 +37,26 @@ export const onRequestGet: PagesFunction<Env, 'key'> = async ({ request, env, pa
   );
 
   if (forceDownload) {
-    const encodedName = encodeURIComponent(originalName);
+    const encodedName = encodeURIComponent(found.originalName);
     headers.set(
       'Content-Disposition',
-      `attachment; filename="${originalName.replace(/"/g, '')}"; filename*=UTF-8''${encodedName}`
+      `attachment; filename="${found.originalName.replace(/"/g, '')}"; filename*=UTF-8''${encodedName}`
     );
   } else {
     headers.set('Content-Disposition', 'inline');
   }
 
-  return new Response(object.body, {
+  return new Response(found.body, {
     status: 200,
     headers,
   });
 };
 
-export const onRequestDelete: PagesFunction<Env, 'key'> = async ({
-  request,
-  env,
-  params,
-}) => {
+export const onRequestDelete: PagesFunction<Env, 'key'> = async ({ request, env, params }) => {
+  if (!getStorageBackend(env)) {
+    return Response.json({ ok: false, error: '尚未绑定存储空间。' }, { status: 503 });
+  }
+
   const authorized = await verifyAdminRequest(request, env);
   if (!authorized) {
     return Response.json({ ok: false, error: '需要管理员权限。' }, { status: 401 });
@@ -64,6 +68,6 @@ export const onRequestDelete: PagesFunction<Env, 'key'> = async ({
     return Response.json({ ok: false, error: '无效的文件路径。' }, { status: 400 });
   }
 
-  await env.MEDIA_BUCKET.delete(key);
+  await deleteStoredMedia(env, key);
   return Response.json({ ok: true, deleted: key });
 };

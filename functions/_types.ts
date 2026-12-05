@@ -54,8 +54,41 @@ export interface R2Bucket {
   list(options?: R2ListOptions): Promise<R2Objects>;
 }
 
+export interface KVListKey<M = Record<string, string>> {
+  name: string;
+  expiration?: number;
+  metadata?: M;
+}
+
+export interface KVListResult<M = Record<string, string>> {
+  keys: Array<KVListKey<M>>;
+  list_complete: boolean;
+  cursor?: string;
+}
+
+export interface KVNamespace {
+  get(key: string, options: { type: 'text' }): Promise<string | null>;
+  get(key: string, options: { type: 'arrayBuffer' }): Promise<ArrayBuffer | null>;
+  getWithMetadata<M = Record<string, string>>(
+    key: string,
+    options: { type: 'arrayBuffer' }
+  ): Promise<{ value: ArrayBuffer | null; metadata: M | null }>;
+  put(
+    key: string,
+    value: string | ArrayBuffer | ArrayBufferView,
+    options?: { metadata?: Record<string, string> }
+  ): Promise<void>;
+  delete(key: string): Promise<void>;
+  list<M = Record<string, string>>(options?: {
+    prefix?: string;
+    limit?: number;
+    cursor?: string;
+  }): Promise<KVListResult<M>>;
+}
+
 export interface Env {
-  MEDIA_BUCKET: R2Bucket;
+  MEDIA_BUCKET?: R2Bucket;
+  MEDIA_KV?: KVNamespace;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_WEBHOOK_SECRET?: string;
   TELEGRAM_ADMIN_IDS?: string;

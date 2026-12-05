@@ -1,10 +1,50 @@
 import type { Env, R2Object } from './_types';
 
-const SAFE_KEY_REGEX = /^[a-zA-Z0-9._-]{1,180}$/;
+const SAFE_KEY_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,179}$/;
 const ADMIN_AUTH_OBJECT_KEY = '_system/admin-auth.json';
 
+export interface StoredMediaMeta {
+  originalName: string;
+  title: string;
+  caption: string;
+  category: string;
+  contentType: string;
+  size: string;
+  uploadedAt: string;
+  source: string;
+  uploaderId?: string;
+  uploaderUsername: string;
+  width?: string;
+  height?: string;
+}
+
+export interface NormalizedMediaItem {
+  key: string;
+  originalName: string;
+  title: string;
+  caption: string;
+  category: string;
+  kind: 'image' | 'file';
+  contentType: string;
+  size: number;
+  uploadedAt: string;
+  source: string;
+  uploader: string;
+  width?: number;
+  height?: number;
+  url: string;
+  downloadUrl: string;
+}
+
 export function isValidObjectKey(key: string): boolean {
-  if (!key || key.startsWith('_system') || key.includes('..') || key.includes('/') || key.includes('\\')) {
+  if (
+    !key ||
+    key.startsWith('.') ||
+    key.startsWith('_system') ||
+    key.includes('..') ||
+    key.includes('/') ||
+    key.includes('\\')
+  ) {
     return false;
   }
   return SAFE_KEY_REGEX.test(key);
@@ -22,7 +62,8 @@ export function sanitizeFilename(name: string): string {
 
 export function generateObjectKey(originalFilename: string): string {
   const clean = sanitizeFilename(originalFilename).replace(/[^\x20-\x7e]/g, '');
-  const safeBase = clean && /^[a-zA-Z0-9._-]+$/.test(clean) ? clean : `file-${Date.now().toString(36)}.bin`;
+  const safeBase =
+    clean && /^[a-zA-Z0-9._-]+$/.test(clean) ? clean : `file-${Date.now().toString(36)}.bin`;
   const stamp = new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14);
   const rand = crypto.randomUUID().slice(0, 8);
   return `${stamp}-${rand}-${safeBase}`;
@@ -68,27 +109,195 @@ export function parseCaptionAndCategory(caption?: string): { title: string; cate
   return { title, category };
 }
 
-export function mapR2ObjectToMediaItem(obj: R2Object) {
-  const meta = obj.customMetadata || {};
-  const contentType = obj.httpMetadata?.contentType || meta.contentType || 'application/octet-stream';
-  const kind = inferMediaKind(contentType, obj.key);
+function buildMediaItem(
+  key: string,
+  meta: Record<string, string>,
+  fallbackSize: number,
+  fallbackContentType: string,
+  fallbackDate: string
+): NormalizedMediaItem {
+  const contentType = fallbackContentType || meta.contentType || 'application/octet-stream';
+  const kind = inferMediaKind(contentType, key);
+  const size = meta.size ? Number(meta.size) || fallbackSize : fallbackSize;
   return {
-    key: obj.key,
-    originalName: meta.originalName || obj.key,
-    title: meta.title || meta.caption || meta.originalName || obj.key,
+    key,
+    originalName: meta.originalName || key,
+    title: meta.title || meta.caption || meta.originalName || key,
     caption: meta.caption || '',
     category: meta.category || (kind === 'image' ? '摄影影像' : '文档资源'),
     kind,
     contentType,
-    size: obj.size,
-    uploadedAt: meta.uploadedAt || obj.uploaded.toISOString(),
-    source: meta.source || 'r2',
+    size,
+    uploadedAt: meta.uploadedAt || fallbackDate,
+    source: meta.source || 'cloudflare',
     uploader: meta.uploaderUsername || meta.uploaderId || 'Admin',
     width: meta.width ? Number(meta.width) : undefined,
     height: meta.height ? Number(meta.height) : undefined,
-    url: `/api/media/${encodeURIComponent(obj.key)}`,
-    downloadUrl: `/api/media/${encodeURIComponent(obj.key)}?download=1`,
+    url: `/api/media/${encodeURIComponent(key)}`,
+    downloadUrl: `/api/media/${encodeURIComponent(key)}?download=1`,
   };
+}
+
+export function mapR2ObjectToMediaItem(obj: R2Object): NormalizedMediaItem {
+  const meta = obj.customMetadata || {};
+  const contentType = obj.httpMetadata?.contentType || meta.contentType || 'application/octet-stream';
+  return buildMediaItem(obj.key, meta, obj.size, contentType, obj.uploaded.toISOString());
+}
+
+export function getStorageBackend(env: Env): 'r2' | 'kv' | null {
+  if (env.MEDIA_BUCKET) return 'r2';
+  if (env.MEDIA_KV) return 'kv';
+  return null;
+}
+
+export async function listStoredMedia(env: Env): Promise<{
+  backend: 'r2' | 'kv';
+  items: NormalizedMediaItem[];
+}> {
+  if (env.MEDIA_BUCKET) {
+    const listed = await env.MEDIA_BUCKET.list({
+      limit: 200,
+      include: ['httpMetadata', 'customMetadata'],
+    });
+    const items = listed.objects
+      .filter((obj) => !obj.key.startsWith('_system/'))
+      .map(mapR2ObjectToMediaItem)
+      .sort((a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime());
+    return { backend: 'r2', items };
+  }
+
+  if (env.MEDIA_KV) {
+    const listed = await env.MEDIA_KV.list<Record<string, string>>({ limit: 500 });
+    const items = listed.keys
+      .filter((entry) => !entry.name.startsWith('_system/'))
+      .map((entry) => {
+        const meta = entry.metadata || {};
+        return buildMediaItem(
+          entry.name,
+          meta,
+          0,
+          meta.contentType || 'application/octet-stream',
+          new Date().toISOString()
+        );
+      })
+      .sort((a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime());
+    return { backend: 'kv', items };
+  }
+
+  throw new Error('未检测到 R2 (MEDIA_BUCKET) 或 KV (MEDIA_KV) 存储绑定。');
+}
+
+export async function putStoredMedia(
+  env: Env,
+  key: string,
+  bytes: ArrayBuffer,
+  contentType: string,
+  meta: Record<string, string>
+): Promise<NormalizedMediaItem> {
+  const fullMeta: Record<string, string> = {
+    ...meta,
+    size: String(bytes.byteLength),
+    contentType,
+  };
+
+  if (env.MEDIA_BUCKET) {
+    await env.MEDIA_BUCKET.put(key, bytes, {
+      httpMetadata: {
+        contentType,
+        cacheControl: 'public, max-age=31536000, immutable',
+      },
+      customMetadata: fullMeta,
+    });
+    const saved = await env.MEDIA_BUCKET.head(key);
+    if (saved) return mapR2ObjectToMediaItem(saved);
+    return buildMediaItem(key, fullMeta, bytes.byteLength, contentType, fullMeta.uploadedAt || new Date().toISOString());
+  }
+
+  if (env.MEDIA_KV) {
+    await env.MEDIA_KV.put(key, bytes, { metadata: fullMeta });
+    return buildMediaItem(key, fullMeta, bytes.byteLength, contentType, fullMeta.uploadedAt || new Date().toISOString());
+  }
+
+  throw new Error('未检测到 R2 (MEDIA_BUCKET) 或 KV (MEDIA_KV) 存储绑定。');
+}
+
+export async function getStoredMedia(
+  env: Env,
+  key: string
+): Promise<{
+  body: ReadableStream<Uint8Array> | ArrayBuffer;
+  size: number;
+  contentType: string;
+  originalName: string;
+  etag?: string;
+} | null> {
+  if (env.MEDIA_BUCKET) {
+    const object = await env.MEDIA_BUCKET.get(key);
+    if (!object) return null;
+    return {
+      body: object.body,
+      size: object.size,
+      contentType:
+        object.httpMetadata?.contentType ||
+        object.customMetadata?.contentType ||
+        'application/octet-stream',
+      originalName: sanitizeFilename(object.customMetadata?.originalName || key),
+      etag: object.httpEtag,
+    };
+  }
+
+  if (env.MEDIA_KV) {
+    const result = await env.MEDIA_KV.getWithMetadata<Record<string, string>>(key, {
+      type: 'arrayBuffer',
+    });
+    if (!result.value) return null;
+    const meta = result.metadata || {};
+    return {
+      body: result.value,
+      size: result.value.byteLength,
+      contentType: meta.contentType || 'application/octet-stream',
+      originalName: sanitizeFilename(meta.originalName || key),
+    };
+  }
+
+  return null;
+}
+
+export async function deleteStoredMedia(env: Env, key: string): Promise<void> {
+  if (env.MEDIA_BUCKET) {
+    await env.MEDIA_BUCKET.delete(key);
+    return;
+  }
+  if (env.MEDIA_KV) {
+    await env.MEDIA_KV.delete(key);
+  }
+}
+
+async function readSystemJson<T>(env: Env, key: string): Promise<T | null> {
+  if (env.MEDIA_BUCKET) {
+    const obj = await env.MEDIA_BUCKET.get(key);
+    if (!obj) return null;
+    return (await obj.json()) as T;
+  }
+  if (env.MEDIA_KV) {
+    const raw = await env.MEDIA_KV.get(key, { type: 'text' });
+    if (!raw) return null;
+    return JSON.parse(raw) as T;
+  }
+  return null;
+}
+
+async function writeSystemJson(env: Env, key: string, value: unknown): Promise<void> {
+  const serialized = JSON.stringify(value);
+  if (env.MEDIA_BUCKET) {
+    await env.MEDIA_BUCKET.put(key, serialized, {
+      httpMetadata: { contentType: 'application/json' },
+    });
+    return;
+  }
+  if (env.MEDIA_KV) {
+    await env.MEDIA_KV.put(key, serialized);
+  }
 }
 
 interface StoredAdminAuth {
@@ -111,10 +320,15 @@ function hexToBytes(hex: string): Uint8Array {
   return out;
 }
 
-export async function hashPasscodePBKDF2(passcode: string, saltHex?: string): Promise<{ saltHex: string; hashHex: string }> {
+export async function hashPasscodePBKDF2(
+  passcode: string,
+  saltHex?: string
+): Promise<{ saltHex: string; hashHex: string }> {
   const salt = saltHex ? hexToBytes(saltHex) : crypto.getRandomValues(new Uint8Array(16));
   const enc = new TextEncoder();
-  const keyMaterial = await crypto.subtle.importKey('raw', enc.encode(passcode), 'PBKDF2', false, ['deriveBits']);
+  const keyMaterial = await crypto.subtle.importKey('raw', enc.encode(passcode), 'PBKDF2', false, [
+    'deriveBits',
+  ]);
   const derived = await crypto.subtle.deriveBits(
     {
       name: 'PBKDF2',
@@ -135,21 +349,21 @@ async function getSigningSecret(env: Env): Promise<string> {
   if (env.ADMIN_PASSCODE && env.ADMIN_PASSCODE.trim().length > 0) {
     return `env:${env.ADMIN_PASSCODE.trim()}`;
   }
-  const obj = await env.MEDIA_BUCKET.get(ADMIN_AUTH_OBJECT_KEY);
-  if (obj) {
-    const parsed = (await obj.json()) as StoredAdminAuth;
+  const parsed = await readSystemJson<StoredAdminAuth>(env, ADMIN_AUTH_OBJECT_KEY);
+  if (parsed) {
     return `claimed:${parsed.hashHex}`;
   }
   return '';
 }
 
-export async function getAdminAuthState(env: Env): Promise<{ mode: 'env' | 'claimed' | 'unclaimed'; claimedAt?: string }> {
+export async function getAdminAuthState(
+  env: Env
+): Promise<{ mode: 'env' | 'claimed' | 'unclaimed'; claimedAt?: string }> {
   if (env.ADMIN_PASSCODE && env.ADMIN_PASSCODE.trim().length > 0) {
     return { mode: 'env' };
   }
-  const obj = await env.MEDIA_BUCKET.get(ADMIN_AUTH_OBJECT_KEY);
-  if (obj) {
-    const parsed = (await obj.json()) as StoredAdminAuth;
+  const parsed = await readSystemJson<StoredAdminAuth>(env, ADMIN_AUTH_OBJECT_KEY);
+  if (parsed) {
     return { mode: 'claimed', claimedAt: parsed.claimedAt };
   }
   return { mode: 'unclaimed' };
@@ -159,18 +373,20 @@ export async function verifyAdminPasscode(env: Env, passcode: string): Promise<b
   if (env.ADMIN_PASSCODE && env.ADMIN_PASSCODE.trim().length > 0) {
     return timingSafeEqualStr(passcode, env.ADMIN_PASSCODE.trim());
   }
-  const obj = await env.MEDIA_BUCKET.get(ADMIN_AUTH_OBJECT_KEY);
-  if (!obj) return false;
-  const parsed = (await obj.json()) as StoredAdminAuth;
+  const parsed = await readSystemJson<StoredAdminAuth>(env, ADMIN_AUTH_OBJECT_KEY);
+  if (!parsed) return false;
   const { hashHex } = await hashPasscodePBKDF2(passcode, parsed.saltHex);
   return timingSafeEqualStr(hashHex, parsed.hashHex);
 }
 
-export async function claimAdminPasscode(env: Env, passcode: string): Promise<{ ok: boolean; error?: string }> {
+export async function claimAdminPasscode(
+  env: Env,
+  passcode: string
+): Promise<{ ok: boolean; error?: string }> {
   if (env.ADMIN_PASSCODE && env.ADMIN_PASSCODE.trim().length > 0) {
     return { ok: false, error: '管理员密码已通过环境变量配置，无需认领。' };
   }
-  const existing = await env.MEDIA_BUCKET.head(ADMIN_AUTH_OBJECT_KEY);
+  const existing = await readSystemJson<StoredAdminAuth>(env, ADMIN_AUTH_OBJECT_KEY);
   if (existing) {
     return { ok: false, error: '管理员密码已被认领，请直接登录。' };
   }
@@ -183,15 +399,19 @@ export async function claimAdminPasscode(env: Env, passcode: string): Promise<{ 
     hashHex,
     claimedAt: new Date().toISOString(),
   };
-  await env.MEDIA_BUCKET.put(ADMIN_AUTH_OBJECT_KEY, JSON.stringify(payload), {
-    httpMetadata: { contentType: 'application/json' },
-  });
+  await writeSystemJson(env, ADMIN_AUTH_OBJECT_KEY, payload);
   return { ok: true };
 }
 
 async function hmacSha256Hex(secret: string, message: string): Promise<string> {
   const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
   const sig = await crypto.subtle.sign('HMAC', key, enc.encode(message));
   return bytesToHex(new Uint8Array(sig));
 }
@@ -199,7 +419,7 @@ async function hmacSha256Hex(secret: string, message: string): Promise<string> {
 export async function issueAdminToken(env: Env): Promise<string | null> {
   const secret = await getSigningSecret(env);
   if (!secret) return null;
-  const exp = Date.now() + 1000 * 60 * 60 * 12; // 12h
+  const exp = Date.now() + 1000 * 60 * 60 * 12;
   const payload = `${exp}.${crypto.randomUUID()}`;
   const sig = await hmacSha256Hex(secret, payload);
   return `${payload}.${sig}`;

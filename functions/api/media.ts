@@ -1,28 +1,29 @@
 import type { PagesFunction } from '../_types';
 import {
   generateObjectKey,
-  mapR2ObjectToMediaItem,
+  getStorageBackend,
+  listStoredMedia,
   parseCaptionAndCategory,
+  putStoredMedia,
   sanitizeFilename,
   verifyAdminRequest,
 } from '../_shared';
 
-const MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB
-
 export const onRequestGet: PagesFunction = async ({ request, env }) => {
+  const backend = getStorageBackend(env);
+  if (!backend) {
+    return Response.json(
+      { ok: false, error: '尚未绑定存储空间：请在 Cloudflare Pages 绑定 MEDIA_KV 或 MEDIA_BUCKET。' },
+      { status: 503 }
+    );
+  }
+
   const url = new URL(request.url);
   const typeFilter = url.searchParams.get('type') || 'all';
   const query = (url.searchParams.get('q') || '').trim().toLowerCase();
 
-  const listed = await env.MEDIA_BUCKET.list({
-    limit: 200,
-    include: ['httpMetadata', 'customMetadata'],
-  });
-
-  let items = listed.objects
-    .filter((obj) => !obj.key.startsWith('_system/'))
-    .map(mapR2ObjectToMediaItem)
-    .sort((a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime());
+  const listed = await listStoredMedia(env);
+  let items = listed.items;
 
   if (typeFilter === 'image' || typeFilter === 'file') {
     items = items.filter((item) => item.kind === typeFilter);
@@ -42,7 +43,7 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
 
   return Response.json({
     ok: true,
-    runtime: 'cloudflare-pages-r2',
+    runtime: backend === 'r2' ? 'cloudflare-pages-r2' : 'cloudflare-pages-kv',
     totalCount: items.length,
     totalBytes,
     items,
@@ -50,6 +51,14 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
 };
 
 export const onRequestPost: PagesFunction = async ({ request, env }) => {
+  const backend = getStorageBackend(env);
+  if (!backend) {
+    return Response.json(
+      { ok: false, error: '尚未绑定存储空间：请在 Cloudflare Pages 绑定 MEDIA_KV 或 MEDIA_BUCKET。' },
+      { status: 503 }
+    );
+  }
+
   const authorized = await verifyAdminRequest(request, env);
   if (!authorized) {
     return Response.json({ ok: false, error: '需要管理员权限。' }, { status: 401 });
@@ -67,8 +76,12 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
     return Response.json({ ok: false, error: '请选择需要上传的文件。' }, { status: 400 });
   }
 
-  if (file.size === 0 || file.size > MAX_UPLOAD_BYTES) {
-    return Response.json({ ok: false, error: '文件大小必须在 1 字节至 50MB 之间。' }, { status: 400 });
+  const maxBytes = backend === 'kv' ? 25 * 1024 * 1024 : 50 * 1024 * 1024;
+  if (file.size === 0 || file.size > maxBytes) {
+    return Response.json(
+      { ok: false, error: `文件大小必须在 1 字节至 ${backend === 'kv' ? '25MB' : '50MB'} 之间。` },
+      { status: 400 }
+    );
   }
 
   const captionInput = String(formData.get('caption') || '').trim();
@@ -80,26 +93,18 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
   const uploadedAt = new Date().toISOString();
 
   const buffer = await file.arrayBuffer();
-  await env.MEDIA_BUCKET.put(objectKey, buffer, {
-    httpMetadata: {
-      contentType,
-      cacheControl: 'public, max-age=31536000, immutable',
-    },
-    customMetadata: {
-      originalName,
-      title: parsed.title || originalName,
-      caption: captionInput,
-      category: categoryInput || parsed.category,
-      contentType,
-      uploadedAt,
-      source: 'web-admin',
-      uploaderUsername: 'Admin',
-    },
+  const item = await putStoredMedia(env, objectKey, buffer, contentType, {
+    originalName,
+    title: parsed.title || originalName,
+    caption: captionInput,
+    category: categoryInput || parsed.category,
+    uploadedAt,
+    source: 'web-admin',
+    uploaderUsername: 'Admin',
   });
 
-  const saved = await env.MEDIA_BUCKET.head(objectKey);
   return Response.json({
     ok: true,
-    item: saved ? mapR2ObjectToMediaItem(saved) : { key: objectKey },
+    item,
   });
 };
