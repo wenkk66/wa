@@ -72,18 +72,10 @@ try {
     });
   }
 
-  fs.writeFileSync(tempConfigPath, JSON.stringify(config, null, 2), 'utf8');
-
   console.log(`[deploy:cf] 目标 Worker: ${workerName}`);
-  console.log(
-    `[deploy:cf] 存储绑定: ${
-      [kvId ? 'MEDIA_KV' : null, bucketName ? 'MEDIA_BUCKET' : null].filter(Boolean).join(', ') ||
-      '未在构建变量中检测到 MEDIA_KV_ID 或 MEDIA_BUCKET_NAME'
-    }`
-  );
-  console.log('[deploy:cf] 已启用 keep_vars=true 与 --keep-vars，保留控制台已有运行时变量');
+  console.log('[deploy:cf] 已启用 keep_vars=true 与 wrangler.toml 持久化配置');
 
-  execFileSync('npx', ['wrangler', 'deploy', '--config', tempConfigPath, '--keep-vars'], {
+  execFileSync('npx', ['wrangler', 'deploy', '--keep-vars'], {
     stdio: 'inherit',
   });
 

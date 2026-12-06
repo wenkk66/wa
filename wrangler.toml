@@ -1,0 +1,18 @@
+# `wrangler.toml` (Cloudflare Workers 配置文件)
+# 为了彻底彻底根治每次推代码部署时 KV 空间绑定和变量被重置清空的问题，
+# 现直接将真实配置写入 wrangler.toml。请将下方 id 换成你的真实 KV 命名空间 ID。
+
+name = "wa"
+main = "worker.ts"
+compatibility_date = "2025-05-01"
+
+[vars]
+NODE_VERSION = "20"
+
+[[kv_namespaces]]
+binding = "MEDIA_KV"
+id = "ec084d3afd504d33ada265d4b8396f48"
+
+[assets]
+directory = "./out"
+binding = "ASSETS"
