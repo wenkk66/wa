@@ -4,6 +4,7 @@ import {
   getStorageBackend,
   listStoredMedia,
   parseCaptionAndCategory,
+  putStoredLink,
   putStoredMedia,
   sanitizeFilename,
   verifyAdminRequest,
@@ -64,11 +65,82 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
     return Response.json({ ok: false, error: '需要管理员权限。' }, { status: 401 });
   }
 
+  const contentTypeHeader = request.headers.get('content-type') || '';
+
+  // JSON request to publish an external download link
+  if (contentTypeHeader.includes('application/json')) {
+    try {
+      const body = (await request.json()) as {
+        externalUrl?: string;
+        title?: string;
+        caption?: string;
+        category?: string;
+      };
+      if (!body.externalUrl || !body.externalUrl.trim()) {
+        return Response.json({ ok: false, error: '请提供下载外链 URL。' }, { status: 400 });
+      }
+      let hostLabel = 'download-link';
+      try {
+        hostLabel = new URL(body.externalUrl.trim()).hostname;
+      } catch {
+        hostLabel = 'download-link';
+      }
+      const objectKey = generateObjectKey(`${hostLabel}-link.json`);
+      const item = await putStoredLink(env, objectKey, body.externalUrl.trim(), {
+        originalName: hostLabel,
+        title: body.title?.trim() || hostLabel,
+        caption: body.caption?.trim() || '',
+        category: body.category?.trim() || '驱动链接',
+        uploadedAt: new Date().toISOString(),
+        source: 'web-admin',
+        uploaderUsername: 'Admin',
+      });
+      return Response.json({ ok: true, item });
+    } catch (err) {
+      return Response.json(
+        { ok: false, error: err instanceof Error ? err.message : '创建外链失败。' },
+        { status: 400 }
+      );
+    }
+  }
+
   let formData: FormData;
   try {
     formData = await request.formData();
   } catch {
-    return Response.json({ ok: false, error: '请求格式必须是 multipart/form-data。' }, { status: 400 });
+    return Response.json({ ok: false, error: '请求格式必须是 multipart/form-data 或 application/json。' }, { status: 400 });
+  }
+
+  // Handle externalUrl in FormData
+  const externalUrl = String(formData.get('externalUrl') || '').trim();
+  if (externalUrl) {
+    const title = String(formData.get('title') || '').trim();
+    const caption = String(formData.get('caption') || '').trim();
+    const category = String(formData.get('category') || '').trim();
+    let hostLabel = 'download-link';
+    try {
+      hostLabel = new URL(externalUrl).hostname;
+    } catch {
+      hostLabel = 'download-link';
+    }
+    const objectKey = generateObjectKey(`${hostLabel}-link.json`);
+    try {
+      const item = await putStoredLink(env, objectKey, externalUrl, {
+        originalName: hostLabel,
+        title: title || hostLabel,
+        caption,
+        category: category || '驱动链接',
+        uploadedAt: new Date().toISOString(),
+        source: 'web-admin',
+        uploaderUsername: 'Admin',
+      });
+      return Response.json({ ok: true, item });
+    } catch (err) {
+      return Response.json(
+        { ok: false, error: err instanceof Error ? err.message : '创建外链失败。' },
+        { status: 400 }
+      );
+    }
   }
 
   const file = formData.get('file');
@@ -76,14 +148,23 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
     return Response.json({ ok: false, error: '请选择需要上传的文件。' }, { status: 400 });
   }
 
-  const maxBytes = backend === 'kv' ? 25 * 1024 * 1024 : 50 * 1024 * 1024;
+  const maxBytes = backend === 'kv' ? 25 * 1024 * 1024 : 100 * 1024 * 1024;
   if (file.size === 0 || file.size > maxBytes) {
+    const limitLabel = backend === 'kv' ? '25MB（Cloudflare KV 上限）' : '100MB';
     return Response.json(
-      { ok: false, error: `文件大小必须在 1 字节至 ${backend === 'kv' ? '25MB' : '50MB'} 之间。` },
+      {
+        ok: false,
+        error: `文件大小必须在 1 字节至 ${limitLabel} 之间。${
+          backend === 'kv' && file.size > maxBytes
+            ? '如需直传更大文件（如 50MB~100MB+ APK 或刷机包），建议在 Cloudflare 绑定 R2 存储桶，或发布网盘下载外链。'
+            : ''
+        }`,
+      },
       { status: 400 }
     );
   }
 
+  const titleInput = String(formData.get('title') || '').trim();
   const captionInput = String(formData.get('caption') || '').trim();
   const categoryInput = String(formData.get('category') || '').trim();
   const originalName = sanitizeFilename(file.name);
@@ -95,7 +176,7 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
   const buffer = await file.arrayBuffer();
   const item = await putStoredMedia(env, objectKey, buffer, contentType, {
     originalName,
-    title: parsed.title || originalName,
+    title: titleInput || parsed.title || originalName,
     caption: captionInput,
     category: categoryInput || parsed.category,
     uploadedAt,

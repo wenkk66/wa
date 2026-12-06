@@ -1933,17 +1933,33 @@ export async function handleTelegramWebhookUpdate(params: {
 
   const fileId = attachment.file_id;
   const fileSize = attachment.file_size || 0;
+  const isPublic = isTelegramPublicOrigin(siteOrigin);
+  const scUrl = isPublic ? `${siteOrigin}/sc` : '/sc';
+
   if (fileSize > 20 * 1024 * 1024) {
     await sendBotMessage(
       botToken,
       msg.chat.id,
       [
-        `⚠️ 文件大小为 ${formatBytes(fileSize)}，超过了 Telegram Bot API 官方限制的 20MB 下载上限。`,
-        '建议您：',
-        '1. 使用「🔗 添加外链」功能添加网盘或官方驱动下载链接（无 20MB 大小限制）；',
-        '2. 或发送小于 20MB 的 APK/驱动工具包。',
+        `⚠️ 文件大小为 ${formatBytes(fileSize)}，超过了 Telegram 官方 Bot API 20MB 的下载限制。`,
+        '',
+        '💡 推荐解决方案：',
+        `1. 打开网页管理后台直接上传大文件（支持 25MB~100MB+）：${scUrl}`,
+        '2. 或点击底部「🔗 添加外链」发布网盘下载地址（如 123云盘、蓝奏云、夸克等）。',
       ].join('\n'),
-      { replyToMessageId: msg.message_id }
+      {
+        replyToMessageId: msg.message_id,
+        ...(isPublic
+          ? {
+              replyMarkup: {
+                inline_keyboard: [
+                  [{ text: '🌐 打开网页后台 (/sc) 直传', url: scUrl }],
+                  [{ text: '🔗 添加下载外链', callback_data: 'st:link' }],
+                ],
+              },
+            }
+          : {}),
+      }
     );
     return { status: 413, body: { ok: false, error: 'Telegram bot API file size limit exceeded (20MB)' } };
   }
@@ -1954,39 +1970,81 @@ export async function handleTelegramWebhookUpdate(params: {
   const contentType = attachment.mime_type || guessMimeFromFilename(originalFilename);
 
   const cleanToken = normalizeBotToken(botToken);
-  const getFileResp = await fetch(
-    `https://api.telegram.org/bot${cleanToken}/getFile?file_id=${encodeURIComponent(fileId)}`
-  );
-  const getFileJson = (await getFileResp.json().catch(() => ({}))) as {
-    ok: boolean;
+  let getFileJson: {
+    ok?: boolean;
     description?: string;
     result?: { file_path?: string; file_size?: number };
-  };
+  } = {};
+
+  // Try POST request first (Telegram recommended)
+  try {
+    const postResp = await fetch(`https://api.telegram.org/bot${cleanToken}/getFile`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ file_id: fileId }),
+    });
+    getFileJson = (await postResp.json().catch(() => ({}))) as typeof getFileJson;
+  } catch (err) {
+    console.error('[telegram-get-file-post-failed]', err);
+  }
+
+  // Fallback to GET request if POST was not ok
+  if (!getFileJson.ok) {
+    try {
+      const getResp = await fetch(
+        `https://api.telegram.org/bot${cleanToken}/getFile?file_id=${encodeURIComponent(fileId)}`
+      );
+      getFileJson = (await getResp.json().catch(() => ({}))) as typeof getFileJson;
+    } catch (err) {
+      console.error('[telegram-get-file-get-failed]', err);
+    }
+  }
 
   const remotePath = getFileJson.result?.file_path;
   if (!getFileJson.ok || !remotePath || remotePath.includes('..') || remotePath.startsWith('http')) {
-    const errDesc = getFileJson.description || `HTTP ${getFileResp.status}`;
+    const errDesc = getFileJson.description || '网络请求超时或参数无效';
     console.error('[telegram-get-file-failed]', fileId, errDesc);
+    const isTooBig = errDesc.toLowerCase().includes('too big');
+
     await sendBotMessage(
       botToken,
       msg.chat.id,
       [
         `❌ 获取 Telegram 文件元数据失败：${errDesc}`,
-        '可能原因：',
-        '1. 文件可能超过 Telegram Bot API 20MB 大小限制；',
-        '2. Bot 令牌配置有误或已过期；',
-        '建议使用「🔗 添加外链」功能发布大文件。',
+        '',
+        isTooBig
+          ? '原因：该文件大小超出 Telegram Bot API 官方 20MB 下载上限。'
+          : '可能原因：Telegram 临时连接抖动、文件已失效或大小超限。',
+        '',
+        '💡 解决方案：',
+        `1. 打开网页管理后台直接上传大文件：${scUrl}`,
+        '2. 或点击「🔗 添加外链」输入网盘链接。',
       ].join('\n'),
-      { replyToMessageId: msg.message_id }
+      {
+        replyToMessageId: msg.message_id,
+        ...(isPublic
+          ? {
+              replyMarkup: {
+                inline_keyboard: [
+                  [{ text: '🌐 打开网页后台 (/sc) 直传', url: scUrl }],
+                  [{ text: '🔗 添加下载外链', callback_data: 'st:link' }],
+                ],
+              },
+            }
+          : {}),
+      }
     );
     return { status: 502, body: { ok: false, error: `Telegram getFile failed: ${errDesc}` } };
   }
 
   const fileResp = await fetch(`https://api.telegram.org/file/bot${cleanToken}/${remotePath}`);
   if (!fileResp.ok) {
-    await sendBotMessage(botToken, msg.chat.id, '下载 Telegram 文件内容失败。', {
-      replyToMessageId: msg.message_id,
-    });
+    await sendBotMessage(
+      botToken,
+      msg.chat.id,
+      `下载 Telegram 文件内容失败 (HTTP ${fileResp.status})。建议前往网页后台 ${scUrl} 直接上传大文件。`,
+      { replyToMessageId: msg.message_id }
+    );
     return { status: 502, body: { ok: false, error: 'Telegram file download failed' } };
   }
 

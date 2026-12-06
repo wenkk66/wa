@@ -9,6 +9,7 @@ import {
   ExternalLink,
   FolderArchive,
   Link2,
+  Lock,
   Package,
   RefreshCw,
   Search,
@@ -271,15 +272,24 @@ export default function GalleryClient({
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={() => void fetchData()}
-              disabled={isRefreshing}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-zinc-200 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-              <span>{isRefreshing ? '刷新中' : '刷新'}</span>
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => void fetchData()}
+                disabled={isRefreshing}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-zinc-200 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+                <span>{isRefreshing ? '刷新中' : '刷新'}</span>
+              </button>
+              <a
+                href="/sc"
+                title="管理员后台 (/sc)"
+                className="p-1.5 text-zinc-500 hover:text-[#F2B705] bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 rounded-lg transition-colors inline-flex items-center justify-center"
+              >
+                <Lock className="w-3.5 h-3.5" />
+              </a>
+            </div>
           </div>
 
           {/* Search & Filter Row */}

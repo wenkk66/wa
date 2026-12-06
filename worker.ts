@@ -3,6 +3,7 @@ import { onRequestGet as mediaListGet, onRequestPost as mediaListPost } from './
 import {
   onRequestDelete as mediaItemDelete,
   onRequestGet as mediaItemGet,
+  onRequestPatch as mediaItemPatch,
 } from './functions/api/media/[key]';
 import {
   onRequestGet as telegramWebhookGet,
@@ -58,6 +59,9 @@ const worker = {
       }
       if (method === 'DELETE') {
         return mediaItemDelete(createContext(request, env, ctx, { key }));
+      }
+      if (method === 'PATCH') {
+        return mediaItemPatch(createContext(request, env, ctx, { key }));
       }
       return new Response('Method Not Allowed', { status: 405 });
     }
