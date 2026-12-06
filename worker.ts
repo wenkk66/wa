@@ -12,6 +12,10 @@ import {
   onRequestGet as adminAuthGet,
   onRequestPost as adminAuthPost,
 } from './functions/api/admin/auth';
+import {
+  onRequestGet as bannerGet,
+  onRequestPost as bannerPost,
+} from './functions/api/banner';
 
 function createContext<P extends string = string>(
   request: Request,
@@ -67,6 +71,12 @@ const worker = {
     if (normalizedPath === '/api/admin/auth') {
       if (method === 'GET') return adminAuthGet(createContext(request, env, ctx));
       if (method === 'POST') return adminAuthPost(createContext(request, env, ctx));
+      return new Response('Method Not Allowed', { status: 405 });
+    }
+
+    if (normalizedPath === '/api/banner') {
+      if (method === 'GET') return bannerGet(createContext(request, env, ctx));
+      if (method === 'POST') return bannerPost(createContext(request, env, ctx));
       return new Response('Method Not Allowed', { status: 405 });
     }
 

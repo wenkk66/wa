@@ -310,6 +310,39 @@ export async function updateMediaMeta(
   }
 }
 
+export interface SiteBanner {
+  title: string;
+  subtitle: string;
+  updatedAt: string;
+}
+
+const BANNER_FILE = path.resolve(META_DIR, 'site-banner.json');
+
+export async function getSiteBanner(): Promise<SiteBanner> {
+  await ensureDirs();
+  try {
+    const raw = await fs.readFile(BANNER_FILE, 'utf8');
+    return JSON.parse(raw) as SiteBanner;
+  } catch {
+    return {
+      title: '',
+      subtitle: '',
+      updatedAt: new Date().toISOString(),
+    };
+  }
+}
+
+export async function saveSiteBanner(title: string, subtitle: string): Promise<SiteBanner> {
+  await ensureDirs();
+  const banner: SiteBanner = {
+    title: title.trim(),
+    subtitle: subtitle.trim(),
+    updatedAt: new Date().toISOString(),
+  };
+  await fs.writeFile(BANNER_FILE, JSON.stringify(banner, null, 2), 'utf8');
+  return banner;
+}
+
 export interface LocalBotAdminState {
   mode:
     | 'awaiting_upload'
@@ -319,6 +352,7 @@ export interface LocalBotAdminState {
     | 'awaiting_rename'
     | 'awaiting_caption'
     | 'awaiting_category'
+    | 'awaiting_banner'
     | 'awaiting_search';
   targetKey?: string;
   pendingUrl?: string;

@@ -446,6 +446,24 @@ export async function updateStoredMediaMeta(
   return null;
 }
 
+const BANNER_OBJECT_KEY = '_system/site-banner.json';
+
+export async function getStoredSiteBanner(env: Env): Promise<{ title: string; subtitle: string; updatedAt: string }> {
+  const banner = await readSystemJson<{ title: string; subtitle: string; updatedAt: string }>(env, BANNER_OBJECT_KEY);
+  if (banner) return banner;
+  return { title: '', subtitle: '', updatedAt: new Date().toISOString() };
+}
+
+export async function putStoredSiteBanner(env: Env, title: string, subtitle: string): Promise<{ title: string; subtitle: string; updatedAt: string }> {
+  const banner = {
+    title: title.trim(),
+    subtitle: subtitle.trim(),
+    updatedAt: new Date().toISOString(),
+  };
+  await writeSystemJson(env, BANNER_OBJECT_KEY, banner);
+  return banner;
+}
+
 export interface StoredBotAdminState {
   mode:
     | 'awaiting_upload'
@@ -455,6 +473,7 @@ export interface StoredBotAdminState {
     | 'awaiting_rename'
     | 'awaiting_caption'
     | 'awaiting_category'
+    | 'awaiting_banner'
     | 'awaiting_search';
   targetKey?: string;
   pendingUrl?: string;

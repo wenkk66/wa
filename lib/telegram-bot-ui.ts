@@ -26,6 +26,7 @@ export interface BotAdminState {
     | 'awaiting_rename'
     | 'awaiting_caption'
     | 'awaiting_category'
+    | 'awaiting_banner'
     | 'awaiting_search';
   targetKey?: string;
   pendingUrl?: string;
@@ -124,6 +125,8 @@ export interface BotStorageAdapter {
     uploaderId: string;
     uploaderUsername: string;
   }) => Promise<BotMediaItem>;
+  getBanner: () => Promise<{ title: string; subtitle: string; updatedAt: string }>;
+  setBanner: (title: string, subtitle: string) => Promise<{ title: string; subtitle: string; updatedAt: string }>;
   getAdminState: (adminId: string) => Promise<BotAdminState | null>;
   setAdminState: (adminId: string, state: BotAdminState) => Promise<void>;
   clearAdminState: (adminId: string) => Promise<void>;
@@ -143,8 +146,9 @@ export const PRESET_CATEGORIES = [
 export const ADMIN_REPLY_KEYBOARD = {
   keyboard: [
     [{ text: '📤 上传工具包' }, { text: '🔗 添加外链' }],
-    [{ text: '📱 品牌板块' }, { text: '📊 存储统计' }],
-    [{ text: '🔍 搜索资源' }, { text: '🎛 管理主菜单' }],
+    [{ text: '🏷 设置横幅' }, { text: '📱 品牌板块' }],
+    [{ text: '📊 存储统计' }, { text: '🔍 搜索资源' }],
+    [{ text: '🎛 管理主菜单' }],
   ],
   resize_keyboard: true,
   is_persistent: true,
@@ -155,6 +159,7 @@ const KEYBOARD_BUTTON_LABELS = new Set([
   '📤 上传文件',
   '🔗 添加外链',
   '🔗 添加链接',
+  '🏷 设置横幅',
   '📱 品牌板块',
   '📂 资源列表',
   '📂 文件列表',
@@ -479,6 +484,7 @@ export async function registerBotCommands(token: string) {
       commands: [
         { command: 'upload', description: '上传 Root工具 / 远控 / 品牌驱动' },
         { command: 'link', description: '添加各品牌驱动或网盘下载外链' },
+        { command: 'banner', description: '设置前端页面横幅标题与副标题' },
         { command: 'brands', description: '浏览国产手机品牌驱动与工具板块' },
         { command: 'list', description: '查看全部已发布资源列表' },
         { command: 'search', description: '搜索工具、品牌驱动或链接' },
@@ -1321,6 +1327,63 @@ export async function handleTelegramWebhookUpdate(params: {
       return { status: 200, body: { ok: true } };
     }
 
+    if (cmd === '/banner' || cmd === '🏷 设置横幅') {
+      await adapter.setAdminState(senderId, {
+        mode: 'awaiting_banner',
+        updatedAt: new Date().toISOString(),
+      });
+      const currentBanner = await adapter.getBanner().catch(() => ({ title: '', subtitle: '' }));
+      await sendBotMessage(
+        botToken,
+        msg.chat.id,
+        [
+          '🏷 设置前端页面横幅',
+          '',
+          `当前横幅标题：${currentBanner.title || '（未设置）'}`,
+          `当前副标题：${currentBanner.subtitle || '（未设置）'}`,
+          '',
+          '请直接发送新的横幅内容（格式：标题 | 副标题，或者仅发送标题）：',
+          '例如：国产手机Root与驱动下载站 | 获取ROOT权限与各品牌官方线刷驱动',
+        ].join('\n'),
+        {
+          replyToMessageId: msg.message_id,
+          replyMarkup: {
+            inline_keyboard: [[{ text: '❌ 取消设置', callback_data: 'st:cancel' }]],
+          },
+        }
+      );
+      return { status: 200, body: { ok: true } };
+    }
+
+    if (cmd.startsWith('/setbanner ')) {
+      const bannerArg = rawCmd.slice(11).trim();
+      const parts = bannerArg.split('|').map((s) => s.trim());
+      const title = parts[0] || '';
+      const subtitle = parts[1] || '';
+      if (!title) {
+        await sendBotMessage(botToken, msg.chat.id, '用法：/setbanner 标题 | 副标题', {
+          replyToMessageId: msg.message_id,
+        });
+        return { status: 200, body: { ok: true } };
+      }
+      const updatedBanner = await adapter.setBanner(title, subtitle);
+      await adapter.clearAdminState(senderId);
+      await sendBotMessage(
+        botToken,
+        msg.chat.id,
+        [
+          '✅ 前端页面横幅已更新！',
+          `标题：${updatedBanner.title}`,
+          `副标题：${updatedBanner.subtitle || '（无副标题）'}`,
+        ].join('\n'),
+        {
+          replyToMessageId: msg.message_id,
+          replyMarkup: ADMIN_REPLY_KEYBOARD,
+        }
+      );
+      return { status: 200, body: { ok: true } };
+    }
+
     if (cmd === '/brands' || cmd === '📱 品牌板块') {
       const items = await adapter.listItems();
       const panel = buildCategoriesPanel(items);
@@ -1492,6 +1555,42 @@ export async function handleTelegramWebhookUpdate(params: {
 
     if (!isCommandOrKeyboardBtn) {
       const state = await adapter.getAdminState(senderId);
+
+      if (state && state.mode === 'awaiting_banner') {
+        const parts = rawCmd.split('|').map((s) => s.trim());
+        const title = parts[0] || '';
+        const subtitle = parts[1] || '';
+        if (!title) {
+          await sendBotMessage(
+            botToken,
+            msg.chat.id,
+            '请输入有效的横幅标题（格式：标题 | 副标题）：',
+            {
+              replyToMessageId: msg.message_id,
+              replyMarkup: {
+                inline_keyboard: [[{ text: '❌ 取消设置', callback_data: 'st:cancel' }]],
+              },
+            }
+          );
+          return { status: 200, body: { ok: true } };
+        }
+        await adapter.clearAdminState(senderId);
+        const updatedBanner = await adapter.setBanner(title, subtitle);
+        await sendBotMessage(
+          botToken,
+          msg.chat.id,
+          [
+            '✅ 前端页面横幅已成功更新！',
+            `标题：${updatedBanner.title}`,
+            `副标题：${updatedBanner.subtitle || '（无副标题）'}`,
+          ].join('\n'),
+          {
+            replyToMessageId: msg.message_id,
+            replyMarkup: ADMIN_REPLY_KEYBOARD,
+          }
+        );
+        return { status: 200, body: { ok: true } };
+      }
 
       if (state && state.mode === 'awaiting_link') {
         const parsed = parseLinkSubmission(rawCmd);

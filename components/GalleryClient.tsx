@@ -10,16 +10,23 @@ import {
   FolderArchive,
   Link2,
   Package,
-   RefreshCw,
+  RefreshCw,
   Search,
   Smartphone,
   X,
 } from 'lucide-react';
 import type { MediaItem } from '@/lib/storage';
 
+interface SiteBannerData {
+  title: string;
+  subtitle: string;
+  updatedAt: string;
+}
+
 interface GalleryClientProps {
   initialItems: MediaItem[];
   initialTotalBytes: number;
+  initialBanner: SiteBannerData;
 }
 
 type FilterType = 'all' | 'file' | 'link';
@@ -73,22 +80,16 @@ function getLinkHost(rawUrl: string | null, fallback: string): string {
   }
 }
 
-const DEFAULT_BRAND_SECTIONS = [
-  '小米/红米(Xiaomi)',
-  '华为/荣耀(Huawei)',
-  'OPPO/一加/真我',
-  'vivo/iQOO(Vivo)',
-  '三星/谷歌/通用ADB',
-  'Root与面具工具',
-  '远程控制(向日葵/ToDesk/RustDesk)',
-  '官方线刷与救砖包',
-];
-
-export default function GalleryClient({ initialItems, initialTotalBytes }: GalleryClientProps) {
+export default function GalleryClient({
+  initialItems,
+  initialTotalBytes,
+  initialBanner,
+}: GalleryClientProps) {
   const prefersReducedMotion = useReducedMotion();
 
   const [items, setItems] = useState<MediaItem[]>(initialItems);
   const [totalBytes, setTotalBytes] = useState<number>(initialTotalBytes);
+  const [banner, setBanner] = useState<SiteBannerData>(initialBanner);
   const [filterType, setFilterType] = useState<FilterType>('all');
   const [activeBrand, setActiveBrand] = useState<string>('全部');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -97,19 +98,36 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
   const [detailItem, setDetailItem] = useState<MediaItem | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  const fetchMedia = useCallback(async () => {
+  const fetchData = useCallback(async () => {
     setIsRefreshing(true);
     try {
-      const resp = await fetch('/api/media', { cache: 'no-store' });
-      if (!resp.ok) return;
-      const data = (await resp.json()) as {
-        ok: boolean;
-        items?: MediaItem[];
-        totalBytes?: number;
-      };
-      if (data.ok && Array.isArray(data.items)) {
-        setItems(data.items);
-        setTotalBytes(data.totalBytes ?? data.items.reduce((acc, item) => acc + item.size, 0));
+      const [mediaResp, bannerResp] = await Promise.all([
+        fetch('/api/media', { cache: 'no-store' }),
+        fetch('/api/banner', { cache: 'no-store' }),
+      ]);
+
+      if (mediaResp.ok) {
+        const mediaData = (await mediaResp.json()) as {
+          ok: boolean;
+          items?: MediaItem[];
+          totalBytes?: number;
+        };
+        if (mediaData.ok && Array.isArray(mediaData.items)) {
+          setItems(mediaData.items);
+          setTotalBytes(
+            mediaData.totalBytes ?? mediaData.items.reduce((acc, item) => acc + item.size, 0)
+          );
+        }
+      }
+
+      if (bannerResp.ok) {
+        const bannerData = (await bannerResp.json()) as {
+          ok: boolean;
+          banner?: SiteBannerData;
+        };
+        if (bannerData.ok && bannerData.banner) {
+          setBanner(bannerData.banner);
+        }
       }
     } finally {
       setHasLoadedEdge(true);
@@ -120,34 +138,50 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
   useEffect(() => {
     let cancelled = false;
 
-    async function syncMedia() {
+    async function syncAll() {
       try {
-        const resp = await fetch('/api/media', { cache: 'no-store' });
-        if (!cancelled && resp.ok) {
-          const data = (await resp.json()) as {
-            ok: boolean;
-            items?: MediaItem[];
-            totalBytes?: number;
-          };
-          if (data.ok && Array.isArray(data.items)) {
-            setItems(data.items);
-            setTotalBytes(
-              data.totalBytes ?? data.items.reduce((acc, item) => acc + item.size, 0)
-            );
-            const params = new URLSearchParams(window.location.search);
-            const targetKey = params.get('item');
-            const targetBrand = params.get('brand');
-            if (targetKey) {
-              const matched = data.items.find((it) => it.key === targetKey);
-              if (matched) setDetailItem(matched);
+        const [mediaResp, bannerResp] = await Promise.all([
+          fetch('/api/media', { cache: 'no-store' }),
+          fetch('/api/banner', { cache: 'no-store' }),
+        ]);
+
+        if (!cancelled) {
+          if (mediaResp.ok) {
+            const mediaData = (await mediaResp.json()) as {
+              ok: boolean;
+              items?: MediaItem[];
+              totalBytes?: number;
+            };
+            if (mediaData.ok && Array.isArray(mediaData.items)) {
+              setItems(mediaData.items);
+              setTotalBytes(
+                mediaData.totalBytes ?? mediaData.items.reduce((acc, item) => acc + item.size, 0)
+              );
+              const params = new URLSearchParams(window.location.search);
+              const targetKey = params.get('item');
+              const targetBrand = params.get('brand');
+              if (targetKey) {
+                const matched = mediaData.items.find((it) => it.key === targetKey);
+                if (matched) setDetailItem(matched);
+              }
+              if (targetBrand) {
+                setActiveBrand(decodeURIComponent(targetBrand));
+              }
             }
-            if (targetBrand) {
-              setActiveBrand(decodeURIComponent(targetBrand));
+          }
+
+          if (bannerResp.ok) {
+            const bannerData = (await bannerResp.json()) as {
+              ok: boolean;
+              banner?: SiteBannerData;
+            };
+            if (bannerData.ok && bannerData.banner) {
+              setBanner(bannerData.banner);
             }
           }
         }
       } catch {
-        // Keep initial SSR items if network fails
+        // Keep SSR data
       } finally {
         if (!cancelled) {
           setHasLoadedEdge(true);
@@ -155,7 +189,7 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
       }
     }
 
-    void syncMedia();
+    void syncAll();
     return () => {
       cancelled = true;
     };
@@ -171,7 +205,7 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
   }, [detailItem]);
 
   const brandOptions = useMemo(() => {
-    const unique = new Set<string>(DEFAULT_BRAND_SECTIONS);
+    const unique = new Set<string>();
     for (const item of items) {
       if (item.category) unique.add(item.category);
     }
@@ -207,24 +241,39 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
     }
   };
 
+  const hasBanner = Boolean(banner.title.trim());
+
   return (
     <div id="top" className="min-h-screen flex flex-col bg-[#050505] text-zinc-50">
       <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 pt-7 pb-14">
-        {/* Compact Header */}
+        {/* Minimal Header / Banner set by Bot Administrator */}
         <header className="pb-5 border-b border-zinc-800/80 flex flex-col gap-4">
           <div className="flex items-center justify-between gap-4">
             <div>
-              <h1 className="font-display text-xl sm:text-2xl font-semibold tracking-tight text-zinc-50">
-                安卓 Root 与国产品牌手机驱动下载
-              </h1>
-              <p className="mt-1 text-xs text-zinc-400 font-mono-data">
-                {items.length} 项资源{totalBytes > 0 ? ` · ${formatBytes(totalBytes)}` : ''}
-              </p>
+              {hasBanner ? (
+                <>
+                  <h1 className="font-display text-xl sm:text-2xl font-semibold tracking-tight text-zinc-50">
+                    {banner.title}
+                  </h1>
+                  {banner.subtitle && (
+                    <p className="mt-1 text-xs text-zinc-400 font-sans">{banner.subtitle}</p>
+                  )}
+                </>
+              ) : (
+                <h1 className="font-display text-lg sm:text-xl font-medium tracking-tight text-zinc-400">
+                  {items.length === 0 ? '（页面暂无内容，请由 Telegram Bot 管理员设置横幅并发布文件或链接）' : '资源展示中心'}
+                </h1>
+              )}
+              {items.length > 0 && (
+                <p className="mt-1 text-xs text-zinc-500 font-mono-data">
+                  {items.length} 项资源{totalBytes > 0 ? ` · ${formatBytes(totalBytes)}` : ''}
+                </p>
+              )}
             </div>
 
             <button
               type="button"
-              onClick={() => void fetchMedia()}
+              onClick={() => void fetchData()}
               disabled={isRefreshing}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium text-zinc-200 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
             >
@@ -234,96 +283,100 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
           </div>
 
           {/* Search & Filter Row */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="inline-flex items-center gap-1 p-1 bg-zinc-900 border border-zinc-800 rounded-lg self-start">
-              <button
-                type="button"
-                onClick={() => setFilterType('all')}
-                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                  filterType === 'all'
-                    ? 'bg-zinc-800 text-zinc-50'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                全部
-              </button>
-              <button
-                type="button"
-                onClick={() => setFilterType('file')}
-                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                  filterType === 'file'
-                    ? 'bg-zinc-800 text-zinc-50'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                安装包 / 文件
-              </button>
-              <button
-                type="button"
-                onClick={() => setFilterType('link')}
-                className={`px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                  filterType === 'link'
-                    ? 'bg-zinc-800 text-zinc-50'
-                    : 'text-zinc-400 hover:text-zinc-200'
-                }`}
-              >
-                驱动外链
-              </button>
-            </div>
-
-            <div className="relative w-full sm:w-64">
-              <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="搜索小米、华为、OPPO驱动或Root..."
-                aria-label="搜索品牌驱动与Root工具"
-                className="w-full pl-9 pr-3 py-1.5 text-xs bg-zinc-900 border border-zinc-800 rounded-lg text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-[#F2B705]"
-              />
-            </div>
-          </div>
-
-          {/* Brand Tabs Grid */}
-          <div className="pt-1 flex flex-wrap items-center gap-1.5">
-            {brandOptions.map((brand) => {
-              const count =
-                brand === '全部'
-                  ? items.length
-                  : items.filter((i) => i.category === brand).length;
-              return (
+          {items.length > 0 && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="inline-flex items-center gap-1 p-1 bg-zinc-900 border border-zinc-800 rounded-lg self-start">
                 <button
-                  key={brand}
                   type="button"
-                  onClick={() => setActiveBrand(brand)}
-                  className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
-                    activeBrand === brand
-                      ? 'bg-[#F2B705] text-zinc-950 font-semibold'
-                      : 'text-zinc-300 hover:text-zinc-50 bg-zinc-900 border border-zinc-800'
+                  onClick={() => setFilterType('all')}
+                  className={`px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    filterType === 'all'
+                      ? 'bg-zinc-800 text-zinc-50'
+                      : 'text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
-                  <Smartphone className="w-3 h-3 opacity-80" />
-                  <span>{brand}</span>
-                  <span
-                    className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                  全部
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFilterType('file')}
+                  className={`px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    filterType === 'file'
+                      ? 'bg-zinc-800 text-zinc-50'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  文件包
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFilterType('link')}
+                  className={`px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    filterType === 'link'
+                      ? 'bg-zinc-800 text-zinc-50'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  外链
+                </button>
+              </div>
+
+              <div className="relative w-full sm:w-64">
+                <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="搜索资源或链接..."
+                  aria-label="搜索资源与链接"
+                  className="w-full pl-9 pr-3 py-1.5 text-xs bg-zinc-900 border border-zinc-800 rounded-lg text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-[#F2B705]"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Category / Brand Tabs Grid */}
+          {brandOptions.length > 1 && (
+            <div className="pt-1 flex flex-wrap items-center gap-1.5">
+              {brandOptions.map((brand) => {
+                const count =
+                  brand === '全部'
+                    ? items.length
+                    : items.filter((i) => i.category === brand).length;
+                return (
+                  <button
+                    key={brand}
+                    type="button"
+                    onClick={() => setActiveBrand(brand)}
+                    className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
                       activeBrand === brand
-                        ? 'bg-zinc-950/20 text-zinc-950'
-                        : 'bg-zinc-800 text-zinc-400'
+                        ? 'bg-[#F2B705] text-zinc-950 font-semibold'
+                        : 'text-zinc-300 hover:text-zinc-50 bg-zinc-900 border border-zinc-800'
                     }`}
                   >
-                    {count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                    <Smartphone className="w-3 h-3 opacity-80" />
+                    <span>{brand}</span>
+                    <span
+                      className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                        activeBrand === brand
+                          ? 'bg-zinc-950/20 text-zinc-950'
+                          : 'bg-zinc-800 text-zinc-400'
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </header>
 
-        {/* Minimal Resource List */}
-        <section aria-label="工具与驱动列表" className="mt-5">
+        {/* Minimal Resource List / Clean Blank Page */}
+        <section aria-label="资源列表" className="mt-5">
           {!hasLoadedEdge && items.length === 0 ? (
             <div className="border border-zinc-800 rounded-xl bg-[#0D0D10] divide-y divide-zinc-800/70">
-              {[0, 1, 2, 3].map((row) => (
+              {[0, 1, 2].map((row) => (
                 <div key={row} className="px-4 py-4 flex items-center justify-between gap-4 animate-pulse">
                   <div className="flex items-center gap-3">
                     <div className="w-9 h-9 rounded-lg bg-zinc-800" />
@@ -340,12 +393,11 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
             <div className="border border-zinc-800 rounded-xl bg-[#0D0D10] py-16 px-6 text-center">
               <FolderArchive className="w-7 h-7 text-zinc-500 mx-auto" />
               <p className="mt-3 text-sm font-medium text-zinc-200">
-                {activeBrand === '全部' ? '暂无资源' : `「${activeBrand}」板块暂无资源`}
+                {items.length === 0
+                  ? '当前页面干净空白，请在 Telegram 机器人发送文件或链接进行发布。'
+                  : `「${activeBrand}」板块暂无匹配资源`}
               </p>
-              <p className="mt-1 text-xs text-zinc-500">
-                可通过 Telegram 机器人向对应品牌板块发送文件包或添加驱动外链。
-              </p>
-              {(searchQuery || filterType !== 'all' || activeBrand !== '全部') && (
+              {items.length > 0 && (
                 <button
                   type="button"
                   onClick={() => {
@@ -372,24 +424,41 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
                     key={item.key}
                     className="px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-zinc-900/50 transition-colors"
                   >
-                    <button
-                      type="button"
-                      onClick={() => setDetailItem(item)}
-                      className="flex items-start gap-3.5 text-left min-w-0 flex-1 cursor-pointer group"
-                    >
-                      <div className="w-9 h-9 rounded-lg bg-zinc-900 border border-zinc-800 flex items-center justify-center shrink-0 mt-0.5">
+                    <div className="flex items-start gap-3.5 text-left min-w-0 flex-1">
+                      <button
+                        type="button"
+                        onClick={() => setDetailItem(item)}
+                        className="w-9 h-9 rounded-lg bg-zinc-900 border border-zinc-800 flex items-center justify-center shrink-0 mt-0.5 cursor-pointer hover:border-[#F2B705] transition-colors"
+                      >
                         {isLink ? (
                           <Link2 className="w-4 h-4 text-[#F2B705]" />
                         ) : (
                           <Package className="w-4 h-4 text-zinc-300" />
                         )}
-                      </div>
+                      </button>
 
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm sm:text-base font-medium text-zinc-100 group-hover:text-[#F2B705] transition-colors truncate max-w-full">
-                            {item.title}
-                          </span>
+                          {isLink && safeExtUrl ? (
+                            <a
+                              href={safeExtUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-sm sm:text-base font-medium text-zinc-100 hover:text-[#F2B705] transition-colors truncate max-w-full inline-flex items-center gap-1.5"
+                            >
+                              <span>{item.title}</span>
+                              <ExternalLink className="w-3.5 h-3.5 opacity-70" />
+                            </a>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setDetailItem(item)}
+                              className="text-sm sm:text-base font-medium text-zinc-100 hover:text-[#F2B705] transition-colors truncate max-w-full text-left cursor-pointer"
+                            >
+                              {item.title}
+                            </button>
+                          )}
+
                           <span className="text-[11px] px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-300 shrink-0">
                             {item.category}
                           </span>
@@ -405,7 +474,7 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
                           <p className="mt-1 text-xs text-zinc-400 truncate">{item.caption}</p>
                         )}
                       </div>
-                    </button>
+                    </div>
 
                     <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
                       <button
