@@ -1932,6 +1932,22 @@ export async function handleTelegramWebhookUpdate(params: {
   }
 
   const fileId = attachment.file_id;
+  const fileSize = attachment.file_size || 0;
+  if (fileSize > 20 * 1024 * 1024) {
+    await sendBotMessage(
+      botToken,
+      msg.chat.id,
+      [
+        `⚠️ 文件大小为 ${formatBytes(fileSize)}，超过了 Telegram Bot API 官方限制的 20MB 下载上限。`,
+        '建议您：',
+        '1. 使用「🔗 添加外链」功能添加网盘或官方驱动下载链接（无 20MB 大小限制）；',
+        '2. 或发送小于 20MB 的 APK/驱动工具包。',
+      ].join('\n'),
+      { replyToMessageId: msg.message_id }
+    );
+    return { status: 413, body: { ok: false, error: 'Telegram bot API file size limit exceeded (20MB)' } };
+  }
+
   const originalFilename = sanitizeFilename(
     attachment.file_name || `telegram-file-${msg.message_id}`
   );
@@ -1941,17 +1957,29 @@ export async function handleTelegramWebhookUpdate(params: {
   const getFileResp = await fetch(
     `https://api.telegram.org/bot${cleanToken}/getFile?file_id=${encodeURIComponent(fileId)}`
   );
-  const getFileJson = (await getFileResp.json()) as {
+  const getFileJson = (await getFileResp.json().catch(() => ({}))) as {
     ok: boolean;
+    description?: string;
     result?: { file_path?: string; file_size?: number };
   };
 
   const remotePath = getFileJson.result?.file_path;
   if (!getFileJson.ok || !remotePath || remotePath.includes('..') || remotePath.startsWith('http')) {
-    await sendBotMessage(botToken, msg.chat.id, '获取 Telegram 文件元数据失败。', {
-      replyToMessageId: msg.message_id,
-    });
-    return { status: 502, body: { ok: false, error: 'Telegram getFile failed' } };
+    const errDesc = getFileJson.description || `HTTP ${getFileResp.status}`;
+    console.error('[telegram-get-file-failed]', fileId, errDesc);
+    await sendBotMessage(
+      botToken,
+      msg.chat.id,
+      [
+        `❌ 获取 Telegram 文件元数据失败：${errDesc}`,
+        '可能原因：',
+        '1. 文件可能超过 Telegram Bot API 20MB 大小限制；',
+        '2. Bot 令牌配置有误或已过期；',
+        '建议使用「🔗 添加外链」功能发布大文件。',
+      ].join('\n'),
+      { replyToMessageId: msg.message_id }
+    );
+    return { status: 502, body: { ok: false, error: `Telegram getFile failed: ${errDesc}` } };
   }
 
   const fileResp = await fetch(`https://api.telegram.org/file/bot${cleanToken}/${remotePath}`);
