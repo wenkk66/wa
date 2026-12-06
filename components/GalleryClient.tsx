@@ -10,8 +10,9 @@ import {
   FolderArchive,
   Link2,
   Package,
-  RefreshCw,
+   RefreshCw,
   Search,
+  Smartphone,
   X,
 } from 'lucide-react';
 import type { MediaItem } from '@/lib/storage';
@@ -72,13 +73,24 @@ function getLinkHost(rawUrl: string | null, fallback: string): string {
   }
 }
 
+const DEFAULT_BRAND_SECTIONS = [
+  '小米/红米(Xiaomi)',
+  '华为/荣耀(Huawei)',
+  'OPPO/一加/真我',
+  'vivo/iQOO(Vivo)',
+  '三星/谷歌/通用ADB',
+  'Root与面具工具',
+  '远程控制(向日葵/ToDesk/RustDesk)',
+  '官方线刷与救砖包',
+];
+
 export default function GalleryClient({ initialItems, initialTotalBytes }: GalleryClientProps) {
   const prefersReducedMotion = useReducedMotion();
 
   const [items, setItems] = useState<MediaItem[]>(initialItems);
   const [totalBytes, setTotalBytes] = useState<number>(initialTotalBytes);
   const [filterType, setFilterType] = useState<FilterType>('all');
-  const [activeCategory, setActiveCategory] = useState<string>('全部');
+  const [activeBrand, setActiveBrand] = useState<string>('全部');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [hasLoadedEdge, setHasLoadedEdge] = useState<boolean>(initialItems.length > 0);
@@ -122,10 +134,15 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
             setTotalBytes(
               data.totalBytes ?? data.items.reduce((acc, item) => acc + item.size, 0)
             );
-            const targetKey = new URLSearchParams(window.location.search).get('item');
+            const params = new URLSearchParams(window.location.search);
+            const targetKey = params.get('item');
+            const targetBrand = params.get('brand');
             if (targetKey) {
               const matched = data.items.find((it) => it.key === targetKey);
               if (matched) setDetailItem(matched);
+            }
+            if (targetBrand) {
+              setActiveBrand(decodeURIComponent(targetBrand));
             }
           }
         }
@@ -153,8 +170,8 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [detailItem]);
 
-  const categories = useMemo(() => {
-    const unique = new Set<string>();
+  const brandOptions = useMemo(() => {
+    const unique = new Set<string>(DEFAULT_BRAND_SECTIONS);
     for (const item of items) {
       if (item.category) unique.add(item.category);
     }
@@ -166,7 +183,7 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
     return items.filter((item) => {
       if (filterType === 'link' && item.kind !== 'link') return false;
       if (filterType === 'file' && item.kind === 'link') return false;
-      if (activeCategory !== '全部' && item.category !== activeCategory) return false;
+      if (activeBrand !== '全部' && item.category !== activeBrand) return false;
       if (!q) return true;
       return (
         item.title.toLowerCase().includes(q) ||
@@ -176,7 +193,7 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
         (item.externalUrl || '').toLowerCase().includes(q)
       );
     });
-  }, [items, filterType, activeCategory, searchQuery]);
+  }, [items, filterType, activeBrand, searchQuery]);
 
   const handleCopyLink = async (item: MediaItem) => {
     try {
@@ -198,7 +215,7 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
           <div className="flex items-center justify-between gap-4">
             <div>
               <h1 className="font-display text-xl sm:text-2xl font-semibold tracking-tight text-zinc-50">
-                安卓 Root 与驱动下载
+                安卓 Root 与国产品牌手机驱动下载
               </h1>
               <p className="mt-1 text-xs text-zinc-400 font-mono-data">
                 {items.length} 项资源{totalBytes > 0 ? ` · ${formatBytes(totalBytes)}` : ''}
@@ -250,7 +267,7 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
                     : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                驱动链接
+                驱动外链
               </button>
             </div>
 
@@ -260,32 +277,46 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="搜索工具、品牌驱动或说明..."
-                aria-label="搜索工具与驱动"
+                placeholder="搜索小米、华为、OPPO驱动或Root..."
+                aria-label="搜索品牌驱动与Root工具"
                 className="w-full pl-9 pr-3 py-1.5 text-xs bg-zinc-900 border border-zinc-800 rounded-lg text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-[#F2B705]"
               />
             </div>
           </div>
 
-          {/* Dynamic Categories (Only shown when uploaded items exist with categories) */}
-          {categories.length > 2 && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {categories.map((cat) => (
+          {/* Brand Tabs Grid */}
+          <div className="pt-1 flex flex-wrap items-center gap-1.5">
+            {brandOptions.map((brand) => {
+              const count =
+                brand === '全部'
+                  ? items.length
+                  : items.filter((i) => i.category === brand).length;
+              return (
                 <button
-                  key={cat}
+                  key={brand}
                   type="button"
-                  onClick={() => setActiveCategory(cat)}
-                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                    activeCategory === cat
-                      ? 'bg-[#F2B705]/15 text-[#F2B705] border border-[#F2B705]/30'
-                      : 'text-zinc-400 hover:text-zinc-200 bg-zinc-900/60 border border-zinc-800/80'
+                  onClick={() => setActiveBrand(brand)}
+                  className={`inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                    activeBrand === brand
+                      ? 'bg-[#F2B705] text-zinc-950 font-semibold'
+                      : 'text-zinc-300 hover:text-zinc-50 bg-zinc-900 border border-zinc-800'
                   }`}
                 >
-                  {cat}
+                  <Smartphone className="w-3 h-3 opacity-80" />
+                  <span>{brand}</span>
+                  <span
+                    className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                      activeBrand === brand
+                        ? 'bg-zinc-950/20 text-zinc-950'
+                        : 'bg-zinc-800 text-zinc-400'
+                    }`}
+                  >
+                    {count}
+                  </span>
                 </button>
-              ))}
-            </div>
-          )}
+              );
+            })}
+          </div>
         </header>
 
         {/* Minimal Resource List */}
@@ -308,23 +339,23 @@ export default function GalleryClient({ initialItems, initialTotalBytes }: Galle
           ) : filteredItems.length === 0 ? (
             <div className="border border-zinc-800 rounded-xl bg-[#0D0D10] py-16 px-6 text-center">
               <FolderArchive className="w-7 h-7 text-zinc-500 mx-auto" />
-              <p className="mt-3 text-sm font-medium text-zinc-200">暂无资源</p>
-              <p className="mt-1 text-xs text-zinc-500">
-                {searchQuery || filterType !== 'all' || activeCategory !== '全部'
-                  ? '没有匹配当前筛选条件的内容。'
-                  : '在 Telegram 机器人点击「上传文件」或「添加链接」后，将自动显示在这里。'}
+              <p className="mt-3 text-sm font-medium text-zinc-200">
+                {activeBrand === '全部' ? '暂无资源' : `「${activeBrand}」板块暂无资源`}
               </p>
-              {(searchQuery || filterType !== 'all' || activeCategory !== '全部') && (
+              <p className="mt-1 text-xs text-zinc-500">
+                可通过 Telegram 机器人向对应品牌板块发送文件包或添加驱动外链。
+              </p>
+              {(searchQuery || filterType !== 'all' || activeBrand !== '全部') && (
                 <button
                   type="button"
                   onClick={() => {
                     setSearchQuery('');
                     setFilterType('all');
-                    setActiveCategory('全部');
+                    setActiveBrand('全部');
                   }}
                   className="mt-4 px-3.5 py-1.5 text-xs font-medium text-zinc-950 bg-[#F2B705] hover:bg-[#fbbf24] rounded-lg transition-colors cursor-pointer"
                 >
-                  重置筛选
+                  查看全部资源
                 </button>
               )}
             </div>

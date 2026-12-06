@@ -130,29 +130,32 @@ export interface BotStorageAdapter {
 }
 
 export const PRESET_CATEGORIES = [
-  'Root工具',
-  '小米/红米驱动',
-  '华为/荣耀驱动',
+  'Root与面具工具',
+  '小米/红米(Xiaomi)',
+  '华为/荣耀(Huawei)',
   'OPPO/一加/真我',
-  'vivo/iQOO驱动',
+  'vivo/iQOO(Vivo)',
   '三星/谷歌/通用ADB',
-  '远程控制软件',
-  '刷机与线刷包',
+  '远程控制(向日葵/ToDesk/RustDesk)',
+  '官方线刷与救砖包',
 ];
 
 export const ADMIN_REPLY_KEYBOARD = {
   keyboard: [
-    [{ text: '📤 上传文件' }, { text: '🔗 添加链接' }],
-    [{ text: '📂 资源列表' }, { text: '🏷 品牌分类' }],
-    [{ text: '🔍 搜索资源' }, { text: '📊 存储统计' }],
+    [{ text: '📤 上传工具包' }, { text: '🔗 添加外链' }],
+    [{ text: '📱 品牌板块' }, { text: '📊 存储统计' }],
+    [{ text: '🔍 搜索资源' }, { text: '🎛 管理主菜单' }],
   ],
   resize_keyboard: true,
   is_persistent: true,
 };
 
 const KEYBOARD_BUTTON_LABELS = new Set([
+  '📤 上传工具包',
   '📤 上传文件',
+  '🔗 添加外链',
   '🔗 添加链接',
+  '📱 品牌板块',
   '📂 资源列表',
   '📂 文件列表',
   '🏷 品牌分类',
@@ -160,6 +163,7 @@ const KEYBOARD_BUTTON_LABELS = new Set([
   '🔍 搜索资源',
   '🔍 搜索文件',
   '📊 存储统计',
+  '🎛 管理主菜单',
   '❓ 使用帮助',
   '❌ 取消操作',
 ]);
@@ -473,12 +477,12 @@ export async function registerBotCommands(token: string) {
   try {
     await callTelegramApi(token, 'setMyCommands', {
       commands: [
-        { command: 'upload', description: '上传 Root 工具 / 驱动 / 远控文件' },
-        { command: 'link', description: '添加各品牌驱动或工具下载链接' },
-        { command: 'list', description: '查看已发布的工具与驱动列表' },
-        { command: 'categories', description: '按品牌与功能分类筛选资源' },
+        { command: 'upload', description: '上传 Root工具 / 远控 / 品牌驱动' },
+        { command: 'link', description: '添加各品牌驱动或网盘下载外链' },
+        { command: 'brands', description: '浏览国产手机品牌驱动与工具板块' },
+        { command: 'list', description: '查看全部已发布资源列表' },
         { command: 'search', description: '搜索工具、品牌驱动或链接' },
-        { command: 'stats', description: '查看存储容量与资源统计' },
+        { command: 'stats', description: '查看存储容量与统计' },
         { command: 'menu', description: '打开底部管理员键盘菜单' },
         { command: 'help', description: '查看管理员操作说明' },
         { command: 'cancel', description: '取消当前上传或编辑状态' },
@@ -511,6 +515,8 @@ function buildPostInlineKeyboard(
   const isLink = item.kind === 'link';
   const safeExtUrl = isSafeHttpUrl(item.externalUrl) ? item.externalUrl! : undefined;
   const downloadUrl = isLink && safeExtUrl ? safeExtUrl : `${siteOrigin}${item.downloadUrl}`;
+  const brandParam = encodeURIComponent(item.category);
+  const brandPageUrl = `${siteOrigin}/?brand=${brandParam}`;
   const backSuffix = backCtx ? `:${backCtx.filter}:${backCtx.page}:${backCtx.catHash}` : '';
 
   const rows: InlineButton[][] = [];
@@ -519,20 +525,20 @@ function buildPostInlineKeyboard(
       { text: isLink ? '🔗 打开下载链接' : '⬇️ 下载文件', url: downloadUrl },
     ];
     if (publicUrl) {
-      topRow.push({ text: '👁 前端查看', url: previewUrl });
+      topRow.push({ text: '📱 品牌板块', url: brandPageUrl });
     }
     rows.push(topRow);
   }
 
   rows.push([
     { text: '✏️ 修改名称', callback_data: `rn:${itemId}${backSuffix}` },
-    { text: '🏷 修改分类', callback_data: `cm:${itemId}${backSuffix}` },
+    { text: '🏷 换品牌分类', callback_data: `cm:${itemId}${backSuffix}` },
   ]);
 
   if (isLink) {
     rows.push([
       { text: '📝 修改说明', callback_data: `ed:${itemId}${backSuffix}` },
-      { text: '🔗 修改链接', callback_data: `rl:${itemId}${backSuffix}` },
+      { text: '🔗 修改外链', callback_data: `rl:${itemId}${backSuffix}` },
     ]);
     rows.push([
       { text: '🗑 删除资源', callback_data: `ad:${itemId}${backSuffix}` },
@@ -552,21 +558,20 @@ function buildPostInlineKeyboard(
 
   const navRow: InlineButton[] = isLink
     ? [
-        { text: '📤 上传文件', callback_data: 'st:upload' },
-        { text: '🔗 添加链接', callback_data: 'st:link' },
+        { text: '📤 上传', callback_data: 'st:upload' },
+        { text: '🔗 加外链', callback_data: 'st:link' },
+        { text: '📱 品牌', callback_data: 'm:cats' },
       ]
     : [
         {
-          text: backCtx ? '⬅️ 返回列表' : '📂 资源列表',
+          text: backCtx ? '⬅️ 返回' : '📂 列表',
           callback_data: backCtx
             ? `l:${backCtx.filter}:${backCtx.page}:${backCtx.catHash}`
             : 'l:a:0:-',
         },
-        { text: '📤 继续上传', callback_data: 'st:upload' },
+        { text: '📤 上传', callback_data: 'st:upload' },
+        { text: '📱 品牌', callback_data: 'm:cats' },
       ];
-  if (publicUrl) {
-    navRow.push({ text: '🌐 打开网站', url: siteOrigin });
-  }
   rows.push(navRow);
 
   return rows;
@@ -619,23 +624,23 @@ function buildHomePanel(siteOrigin: string, storageLabel: string): {
 } {
   const publicUrl = isTelegramPublicOrigin(siteOrigin);
   const text = [
-    '🛠 安卓 Root 与品牌驱动管理中心',
-    `当前存储后端：${storageLabel}`,
+    '📱 安卓 Root 与国产手机驱动管理中心',
+    `存储引擎：${storageLabel}`,
     '',
-    '📌 常用管理流程：',
-    '1. 点击「📤 上传文件」直接发送 Root 工具（Magisk/KernelSU/APatch）、品牌刷机包或远程控制软件安装包（仅接收文件，不收相册压缩图）。',
-    '2. 点击「🔗 添加链接」发布各安卓品牌官方驱动链接或网盘外链（支持“名称 | 链接 #品牌分类”一步添加，或先发链接再填名称）。',
-    '3. 发布后点卡片下方「✏️ 修改名称」「🏷 修改分类」可随时编辑前端展示名称与品牌归类。',
+    '📌 管理指南：',
+    '1. 📤 点击「上传工具包」发送 Root 工具、刷机包或远程控制软件。',
+    '2. 🔗 点击「添加外链」发布各品牌官方驱动下载链接（可带 #品牌分类）。',
+    '3. 📱 点击「品牌板块」快速按小米、华为、OPPO、vivo 等国产手机品牌查看和过滤。',
   ].join('\n');
 
   const inlineKeyboard: InlineButton[][] = [
     [
-      { text: '📤 上传文件', callback_data: 'st:upload' },
-      { text: '🔗 添加链接', callback_data: 'st:link' },
+      { text: '📤 上传工具包', callback_data: 'st:upload' },
+      { text: '🔗 添加外链', callback_data: 'st:link' },
     ],
     [
-      { text: '📂 资源列表', callback_data: 'l:a:0:-' },
-      { text: '🏷 品牌分类', callback_data: 'm:cats' },
+      { text: '📱 品牌板块', callback_data: 'm:cats' },
+      { text: '📂 全部资源', callback_data: 'l:a:0:-' },
     ],
     [{ text: '📊 存储统计', callback_data: 'm:stats' }],
   ];
@@ -697,18 +702,18 @@ function buildCategoriesPanel(items: BotMediaItem[]): {
 } {
   const counts = new Map<string, number>();
   for (const item of items) {
-    const cat = item.category?.trim() || 'Root工具';
+    const cat = item.category?.trim() || 'Root与面具工具';
     counts.set(cat, (counts.get(cat) || 0) + 1);
   }
   const categories = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
 
   if (categories.length === 0) {
     return {
-      text: '🏷 暂无任何资源，请点击「📤 上传文件」或「🔗 添加链接」发布第一项工具或驱动。',
+      text: '📱 暂无任何资源，请点击「📤 上传工具包」或「🔗 添加外链」发布。',
       inlineKeyboard: [
         [
-          { text: '📤 上传文件', callback_data: 'st:upload' },
-          { text: '🔗 添加链接', callback_data: 'st:link' },
+          { text: '📤 上传工具包', callback_data: 'st:upload' },
+          { text: '🔗 添加外链', callback_data: 'st:link' },
         ],
       ],
     };
@@ -719,7 +724,7 @@ function buildCategoriesPanel(items: BotMediaItem[]): {
     const row: InlineButton[] = [];
     for (const [name, count] of categories.slice(i, i + 2)) {
       row.push({
-        text: `#${truncateLabel(name, 10)} (${count})`,
+        text: `📱 #${truncateLabel(name, 12)} (${count})`,
         callback_data: `l:c:0:${shortHash8(name)}`,
       });
     }
@@ -731,7 +736,7 @@ function buildCategoriesPanel(items: BotMediaItem[]): {
   ]);
 
   return {
-    text: `🏷 品牌与功能分类（共 ${categories.length} 个）\n点击下方分类查看对应工具与驱动：`,
+    text: `📱 国产手机品牌与功能板块（共 ${categories.length} 个）\n点击下方板块可查看该品牌的驱动、Root 工具或远程控制软件：`,
     inlineKeyboard,
   };
 }
@@ -1306,13 +1311,23 @@ export async function handleTelegramWebhookUpdate(params: {
       return { status: 200, body: { ok: true } };
     }
 
-    if (cmd === '/upload' || cmd === '📤 上传文件') {
+    if (cmd === '/upload' || cmd === '📤 上传工具包' || cmd === '📤 上传文件') {
       await enterUploadPrompt(botToken, msg.chat.id, senderId, adapter, msg.message_id);
       return { status: 200, body: { ok: true } };
     }
 
-    if (cmd === '/link' || cmd === '🔗 添加链接') {
+    if (cmd === '/link' || cmd === '🔗 添加外链' || cmd === '🔗 添加链接') {
       await enterLinkPrompt(botToken, msg.chat.id, senderId, adapter, msg.message_id);
+      return { status: 200, body: { ok: true } };
+    }
+
+    if (cmd === '/brands' || cmd === '📱 品牌板块') {
+      const items = await adapter.listItems();
+      const panel = buildCategoriesPanel(items);
+      await sendBotMessage(botToken, msg.chat.id, panel.text, {
+        replyToMessageId: msg.message_id,
+        replyMarkup: { inline_keyboard: panel.inlineKeyboard },
+      });
       return { status: 200, body: { ok: true } };
     }
 
@@ -1372,7 +1387,15 @@ export async function handleTelegramWebhookUpdate(params: {
       return { status: 200, body: { ok: true, key: savedLink.key } };
     }
 
-    if (cmd === '/list' || cmd === '📂 资源列表' || cmd === '📂 文件列表') {
+    if (cmd === '/list' || cmd === '📂 资源列表' || cmd === '📂 文件列表' || cmd === '🎛 管理主菜单') {
+      if (cmd === '🎛 管理主菜单') {
+        const home = buildHomePanel(siteOrigin, adapter.storageLabel);
+        await sendBotMessage(botToken, msg.chat.id, home.text, {
+          replyToMessageId: msg.message_id,
+          replyMarkup: { inline_keyboard: home.inlineKeyboard },
+        });
+        return { status: 200, body: { ok: true } };
+      }
       const items = await adapter.listItems();
       const panel = buildListPanel(items, 'a', 0, '-');
       await sendBotMessage(botToken, msg.chat.id, panel.text, {
