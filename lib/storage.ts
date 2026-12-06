@@ -45,7 +45,6 @@ interface StoredAdminAuth {
 
 const BUCKET_DIR = path.resolve(process.cwd(), '.r2-local-bucket');
 const META_DIR = path.resolve(BUCKET_DIR, '.meta');
-const SEED_MARKER = path.resolve(META_DIR, '.seeded');
 const ADMIN_AUTH_FILE = path.resolve(META_DIR, 'admin-auth.json');
 const SAFE_KEY_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,179}$/;
 
@@ -118,105 +117,6 @@ async function ensureDirs() {
   await fs.mkdir(META_DIR, { recursive: true });
 }
 
-const INITIAL_GALLERY_SEEDS = [
-  {
-    sourceAsset: 'hero_arch_gallery_1796483197811.jpg',
-    key: '20261201-gallery-arch-sunlight.jpg',
-    originalName: 'arch-concrete-sunlight.jpg',
-    title: '混凝土美术馆光束研究',
-    caption: '午后斜阳穿透清水混凝土天井与石灰华地面 #建筑摄影',
-    category: '建筑摄影',
-    uploadedAt: '2026-12-01T14:20:00.000Z',
-    width: 1408,
-    height: 768,
-  },
-  {
-    sourceAsset: 'archive_alpine_mist_1796483193525.jpg',
-    key: '20261202-alpine-dawn-mist.jpg',
-    originalName: 'alpine-peaks-dawn.jpg',
-    title: '阿尔卑斯晨雾峰脊',
-    caption: '中画幅高海拔山脊云海原片 #自然风光',
-    category: '自然风光',
-    uploadedAt: '2026-12-02T07:45:00.000Z',
-    width: 1200,
-    height: 900,
-  },
-  {
-    sourceAsset: 'archive_kyoto_rain_1796483194447.jpg',
-    key: '20261203-kyoto-rain-lantern.jpg',
-    originalName: 'kyoto-twilight-alley.jpg',
-    title: '京都雨夜石板巷灯影',
-    caption: '暮色细雨中的町屋暖灯倒影 Leica 50mm #纪实街拍',
-    category: '纪实街拍',
-    uploadedAt: '2026-12-03T19:15:00.000Z',
-    width: 1200,
-    height: 900,
-  },
-  {
-    sourceAsset: 'archive_brutalist_concrete_1796483193955.jpg',
-    key: '20261204-brutalist-curves-sky.jpg',
-    originalName: 'brutalist-concrete-curves.jpg',
-    title: '粗野主义弧面立面与深蓝天际',
-    caption: '强几何光影与混凝土纹理原图归档 #建筑摄影',
-    category: '建筑摄影',
-    uploadedAt: '2026-12-04T11:30:00.000Z',
-    width: 1200,
-    height: 900,
-  },
-  {
-    sourceAsset: 'archive_ceramic_vessel_1796483194484.jpg',
-    key: '20261205-stoneware-ceramic-plinth.jpg',
-    originalName: 'stoneware-ceramic-study.jpg',
-    title: '手作粗陶器皿与石灰华台座',
-    caption: '自然侧光静物摄影，含原尺寸未压缩文件 #静物器物',
-    category: '静物器物',
-    uploadedAt: '2026-12-05T06:10:00.000Z',
-    width: 1200,
-    height: 900,
-  },
-];
-
-async function ensureSeeded() {
-  await ensureDirs();
-  try {
-    await fs.access(SEED_MARKER);
-    return;
-  } catch {
-    // First boot: seed real files from generated assets into local R2 bucket
-  }
-
-  const assetsDir = path.resolve(process.cwd(), 'src', 'assets', 'images');
-  for (const seed of INITIAL_GALLERY_SEEDS) {
-    try {
-      const assetPath = resolveConfinedPath(assetsDir, seed.sourceAsset);
-      const buffer = await fs.readFile(assetPath);
-      const targetFile = resolveConfinedPath(BUCKET_DIR, seed.key);
-      const targetMeta = resolveConfinedPath(META_DIR, `${seed.key}.json`);
-
-      await fs.writeFile(targetFile, buffer);
-      const meta: StoredMeta = {
-        key: seed.key,
-        originalName: seed.originalName,
-        title: seed.title,
-        caption: seed.caption,
-        category: seed.category,
-        contentType: 'image/jpeg',
-        size: buffer.byteLength,
-        uploadedAt: seed.uploadedAt,
-        source: 'telegram',
-        uploader: '@curator_admin',
-        width: seed.width,
-        height: seed.height,
-      };
-      await fs.writeFile(targetMeta, JSON.stringify(meta, null, 2), 'utf8');
-    } catch {
-      // Skip if asset is unavailable
-    }
-  }
-
-  await fs.writeFile(SEED_MARKER, new Date().toISOString(), 'utf8');
-}
-
 function toMediaItem(meta: StoredMeta): MediaItem {
   const safeExternalUrl = isSafeHttpUrl(meta.externalUrl) ? meta.externalUrl!.trim() : undefined;
   const kind = inferMediaKind(meta.contentType, meta.key, safeExternalUrl);
@@ -235,7 +135,7 @@ export async function listMediaItems(filters?: { type?: string; q?: string }): P
   totalCount: number;
   totalBytes: number;
 }> {
-  await ensureSeeded();
+  await ensureDirs();
   const entries = await fs.readdir(META_DIR);
   const items: MediaItem[] = [];
 
@@ -289,7 +189,7 @@ export async function saveMediaObject(params: {
   width?: number;
   height?: number;
 }): Promise<MediaItem> {
-  await ensureSeeded();
+  await ensureDirs();
   const safeOriginal = sanitizeFilename(params.originalName);
   const key = generateObjectKey(safeOriginal);
   const parsed = parseCaptionAndCategory(params.caption);
@@ -328,7 +228,7 @@ export async function saveLinkResource(params: {
   if (!isSafeHttpUrl(params.externalUrl)) {
     throw new Error('仅支持 http:// 或 https:// 开头的下载链接。');
   }
-  await ensureSeeded();
+  await ensureDirs();
   const cleanUrl = params.externalUrl.trim();
   const hostLabel = new URL(cleanUrl).hostname;
   const key = generateObjectKey(`${hostLabel}-link.json`);
@@ -357,7 +257,7 @@ export async function saveLinkResource(params: {
 
 export async function getMediaObject(key: string): Promise<{ buffer: Buffer; meta: MediaItem } | null> {
   if (!isValidObjectKey(key)) return null;
-  await ensureSeeded();
+  await ensureDirs();
   try {
     const filePath = resolveConfinedPath(BUCKET_DIR, key);
     const metaPath = resolveConfinedPath(META_DIR, `${key}.json`);
@@ -371,7 +271,7 @@ export async function getMediaObject(key: string): Promise<{ buffer: Buffer; met
 
 export async function deleteMediaObject(key: string): Promise<boolean> {
   if (!isValidObjectKey(key)) return false;
-  await ensureSeeded();
+  await ensureDirs();
   try {
     const filePath = resolveConfinedPath(BUCKET_DIR, key);
     const metaPath = resolveConfinedPath(META_DIR, `${key}.json`);
@@ -391,7 +291,7 @@ export async function updateMediaMeta(
   if (patch.externalUrl !== undefined && !isSafeHttpUrl(patch.externalUrl)) {
     return null;
   }
-  await ensureSeeded();
+  await ensureDirs();
   try {
     const metaPath = resolveConfinedPath(META_DIR, `${key}.json`);
     const raw = await fs.readFile(metaPath, 'utf8');
