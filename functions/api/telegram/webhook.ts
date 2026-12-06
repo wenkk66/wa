@@ -9,6 +9,7 @@ import {
   listStoredMedia,
   parseAdminIds,
   parseCaptionAndCategory,
+  putStoredLink,
   putStoredMedia,
   readBotAdminState,
   sanitizeFilename,
@@ -117,6 +118,33 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
         uploaderUsername,
         ...(width ? { width: String(width) } : {}),
         ...(height ? { height: String(height) } : {}),
+      });
+    },
+    createLinkItem: async ({
+      externalUrl,
+      title,
+      category,
+      caption,
+      uploaderId,
+      uploaderUsername,
+    }) => {
+      let hostLabel = 'download-link';
+      try {
+        hostLabel = new URL(externalUrl.trim()).hostname;
+      } catch {
+        hostLabel = 'download-link';
+      }
+      const objectKey = generateObjectKey(`${hostLabel}-link.json`);
+      const uploadedAt = new Date().toISOString();
+      return putStoredLink(env, objectKey, externalUrl, {
+        originalName: hostLabel,
+        title: title.trim() || hostLabel,
+        caption: caption || '',
+        category: category?.trim() || '驱动链接',
+        uploadedAt,
+        source: 'telegram',
+        uploaderId,
+        uploaderUsername,
       });
     },
     getAdminState: async (adminId) => readBotAdminState(env, adminId),

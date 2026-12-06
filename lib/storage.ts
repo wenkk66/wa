@@ -8,12 +8,13 @@ export interface MediaItem {
   title: string;
   caption: string;
   category: string;
-  kind: 'image' | 'file';
+  kind: 'image' | 'file' | 'link';
   contentType: string;
   size: number;
   uploadedAt: string;
   source: string;
   uploader: string;
+  externalUrl?: string;
   width?: number;
   height?: number;
   url: string;
@@ -31,6 +32,7 @@ interface StoredMeta {
   uploadedAt: string;
   source: string;
   uploader: string;
+  externalUrl?: string;
   width?: number;
   height?: number;
 }
@@ -72,17 +74,32 @@ export function generateObjectKey(originalFilename: string): string {
   return `${stamp}-${rand}-${safeBase}`;
 }
 
+export function isSafeHttpUrl(raw?: string): boolean {
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
 export function parseCaptionAndCategory(caption?: string): { title: string; category: string } {
   if (!caption || !caption.trim()) {
-    return { title: '', category: '归档' };
+    return { title: '', category: 'Root工具' };
   }
-  const tagMatch = caption.match(/#([\w\u4e00-\u9fff-]+)/);
-  const category = tagMatch ? tagMatch[1] : '归档';
-  const title = caption.replace(/#[\w\u4e00-\u9fff-]+/g, '').trim();
+  const tagMatch = caption.match(/#([\w\u4e00-\u9fff/.-]+)/);
+  const category = tagMatch ? tagMatch[1] : 'Root工具';
+  const title = caption.replace(/#[\w\u4e00-\u9fff/.-]+/g, '').trim();
   return { title, category };
 }
 
-export function inferMediaKind(contentType: string, key: string): 'image' | 'file' {
+export function inferMediaKind(
+  contentType: string,
+  key: string,
+  externalUrl?: string
+): 'image' | 'file' | 'link' {
+  if (externalUrl && isSafeHttpUrl(externalUrl)) return 'link';
   if (contentType.startsWith('image/')) return 'image';
   if (/\.(jpg|jpeg|png|webp|gif|avif|svg)$/i.test(key)) return 'image';
   return 'file';
@@ -201,12 +218,15 @@ async function ensureSeeded() {
 }
 
 function toMediaItem(meta: StoredMeta): MediaItem {
-  const kind = inferMediaKind(meta.contentType, meta.key);
+  const safeExternalUrl = isSafeHttpUrl(meta.externalUrl) ? meta.externalUrl!.trim() : undefined;
+  const kind = inferMediaKind(meta.contentType, meta.key, safeExternalUrl);
+  const apiUrl = `/api/media/${encodeURIComponent(meta.key)}`;
   return {
     ...meta,
+    ...(safeExternalUrl ? { externalUrl: safeExternalUrl } : {}),
     kind,
-    url: `/api/media/${encodeURIComponent(meta.key)}`,
-    downloadUrl: `/api/media/${encodeURIComponent(meta.key)}?download=1`,
+    url: safeExternalUrl || apiUrl,
+    downloadUrl: safeExternalUrl || `${apiUrl}?download=1`,
   };
 }
 
@@ -235,7 +255,7 @@ export async function listMediaItems(filters?: { type?: string; q?: string }): P
   items.sort((a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime());
 
   let filtered = items;
-  if (filters?.type === 'image' || filters?.type === 'file') {
+  if (filters?.type === 'image' || filters?.type === 'file' || filters?.type === 'link') {
     filtered = filtered.filter((item) => item.kind === filters.type);
   }
   if (filters?.q && filters.q.trim()) {
@@ -297,6 +317,44 @@ export async function saveMediaObject(params: {
   return toMediaItem(meta);
 }
 
+export async function saveLinkResource(params: {
+  externalUrl: string;
+  title: string;
+  caption?: string;
+  category?: string;
+  source: string;
+  uploader: string;
+}): Promise<MediaItem> {
+  if (!isSafeHttpUrl(params.externalUrl)) {
+    throw new Error('仅支持 http:// 或 https:// 开头的下载链接。');
+  }
+  await ensureSeeded();
+  const cleanUrl = params.externalUrl.trim();
+  const hostLabel = new URL(cleanUrl).hostname;
+  const key = generateObjectKey(`${hostLabel}-link.json`);
+  const parsed = parseCaptionAndCategory(params.caption);
+
+  const meta: StoredMeta = {
+    key,
+    originalName: hostLabel,
+    title: params.title.trim() || parsed.title || hostLabel,
+    caption: params.caption?.trim() || '',
+    category: params.category?.trim() || parsed.category || '驱动链接',
+    contentType: 'text/uri-list',
+    size: 0,
+    uploadedAt: new Date().toISOString(),
+    source: params.source,
+    uploader: params.uploader,
+    externalUrl: cleanUrl,
+  };
+
+  const filePath = resolveConfinedPath(BUCKET_DIR, key);
+  const metaPath = resolveConfinedPath(META_DIR, `${key}.json`);
+  await fs.writeFile(filePath, JSON.stringify(meta, null, 2), 'utf8');
+  await fs.writeFile(metaPath, JSON.stringify(meta, null, 2), 'utf8');
+  return toMediaItem(meta);
+}
+
 export async function getMediaObject(key: string): Promise<{ buffer: Buffer; meta: MediaItem } | null> {
   if (!isValidObjectKey(key)) return null;
   await ensureSeeded();
@@ -327,9 +385,12 @@ export async function deleteMediaObject(key: string): Promise<boolean> {
 
 export async function updateMediaMeta(
   key: string,
-  patch: { title?: string; category?: string; caption?: string }
+  patch: { title?: string; category?: string; caption?: string; externalUrl?: string }
 ): Promise<MediaItem | null> {
   if (!isValidObjectKey(key)) return null;
+  if (patch.externalUrl !== undefined && !isSafeHttpUrl(patch.externalUrl)) {
+    return null;
+  }
   await ensureSeeded();
   try {
     const metaPath = resolveConfinedPath(META_DIR, `${key}.json`);
@@ -340,6 +401,7 @@ export async function updateMediaMeta(
       ...(patch.title !== undefined ? { title: patch.title } : {}),
       ...(patch.category !== undefined ? { category: patch.category } : {}),
       ...(patch.caption !== undefined ? { caption: patch.caption } : {}),
+      ...(patch.externalUrl !== undefined ? { externalUrl: patch.externalUrl.trim() } : {}),
     };
     await fs.writeFile(metaPath, JSON.stringify(nextMeta, null, 2), 'utf8');
     return toMediaItem(nextMeta);
@@ -351,11 +413,15 @@ export async function updateMediaMeta(
 export interface LocalBotAdminState {
   mode:
     | 'awaiting_upload'
+    | 'awaiting_link'
+    | 'awaiting_link_title'
+    | 'awaiting_edit_url'
     | 'awaiting_rename'
     | 'awaiting_caption'
     | 'awaiting_category'
     | 'awaiting_search';
   targetKey?: string;
+  pendingUrl?: string;
   backFilter?: string;
   backPage?: number;
   backCatHash?: string;

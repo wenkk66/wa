@@ -24,6 +24,10 @@ export const onRequestGet: PagesFunction<Env, 'key'> = async ({ request, env, pa
     return Response.json({ ok: false, error: '文件不存在。' }, { status: 404 });
   }
 
+  if (found.externalUrl) {
+    return Response.redirect(found.externalUrl, 302);
+  }
+
   const url = new URL(request.url);
   const forceDownload = url.searchParams.get('download') === '1';
   const headers = new Headers();

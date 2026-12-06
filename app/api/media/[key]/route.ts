@@ -23,6 +23,10 @@ export async function GET(
     return NextResponse.json({ ok: false, error: '文件不存在。' }, { status: 404 });
   }
 
+  if (found.meta.kind === 'link' && found.meta.externalUrl) {
+    return NextResponse.redirect(found.meta.externalUrl, 302);
+  }
+
   const forceDownload = req.nextUrl.searchParams.get('download') === '1';
   const originalName = sanitizeFilename(found.meta.originalName || key);
   const headers = new Headers();

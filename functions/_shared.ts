@@ -14,6 +14,7 @@ export interface StoredMediaMeta {
   source: string;
   uploaderId?: string;
   uploaderUsername: string;
+  externalUrl?: string;
   width?: string;
   height?: string;
 }
@@ -24,12 +25,13 @@ export interface NormalizedMediaItem {
   title: string;
   caption: string;
   category: string;
-  kind: 'image' | 'file';
+  kind: 'image' | 'file' | 'link';
   contentType: string;
   size: number;
   uploadedAt: string;
   source: string;
   uploader: string;
+  externalUrl?: string;
   width?: number;
   height?: number;
   url: string;
@@ -93,7 +95,22 @@ export function parseAdminIds(raw?: string): Set<string> {
   );
 }
 
-export function inferMediaKind(contentType: string, key: string): 'image' | 'file' {
+export function isSafeHttpUrl(raw?: string): boolean {
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw.trim());
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export function inferMediaKind(
+  contentType: string,
+  key: string,
+  externalUrl?: string
+): 'image' | 'file' | 'link' {
+  if (externalUrl && isSafeHttpUrl(externalUrl)) return 'link';
   if (contentType.startsWith('image/')) return 'image';
   if (/\.(jpg|jpeg|png|webp|gif|avif|svg)$/i.test(key)) return 'image';
   return 'file';
@@ -101,11 +118,11 @@ export function inferMediaKind(contentType: string, key: string): 'image' | 'fil
 
 export function parseCaptionAndCategory(caption?: string): { title: string; category: string } {
   if (!caption || !caption.trim()) {
-    return { title: '', category: '归档' };
+    return { title: '', category: 'Root工具' };
   }
-  const tagMatch = caption.match(/#([\w\u4e00-\u9fff-]+)/);
-  const category = tagMatch ? tagMatch[1] : '归档';
-  const title = caption.replace(/#[\w\u4e00-\u9fff-]+/g, '').trim();
+  const tagMatch = caption.match(/#([\w\u4e00-\u9fff/.-]+)/);
+  const category = tagMatch ? tagMatch[1] : 'Root工具';
+  const title = caption.replace(/#[\w\u4e00-\u9fff/.-]+/g, '').trim();
   return { title, category };
 }
 
@@ -116,25 +133,28 @@ function buildMediaItem(
   fallbackContentType: string,
   fallbackDate: string
 ): NormalizedMediaItem {
+  const safeExternalUrl = isSafeHttpUrl(meta.externalUrl) ? meta.externalUrl.trim() : undefined;
   const contentType = fallbackContentType || meta.contentType || 'application/octet-stream';
-  const kind = inferMediaKind(contentType, key);
-  const size = meta.size ? Number(meta.size) || fallbackSize : fallbackSize;
+  const kind = inferMediaKind(contentType, key, safeExternalUrl);
+  const size = kind === 'link' ? 0 : meta.size ? Number(meta.size) || fallbackSize : fallbackSize;
+  const apiUrl = `/api/media/${encodeURIComponent(key)}`;
   return {
     key,
-    originalName: meta.originalName || key,
-    title: meta.title || meta.caption || meta.originalName || key,
+    originalName: meta.originalName || (safeExternalUrl ? 'external-link.url' : key),
+    title: meta.title || meta.caption || meta.originalName || safeExternalUrl || key,
     caption: meta.caption || '',
-    category: meta.category || (kind === 'image' ? '摄影影像' : '文档资源'),
+    category: meta.category || (kind === 'link' ? '驱动链接' : 'Root工具'),
     kind,
     contentType,
     size,
     uploadedAt: meta.uploadedAt || fallbackDate,
     source: meta.source || 'cloudflare',
     uploader: meta.uploaderUsername || meta.uploaderId || 'Admin',
+    ...(safeExternalUrl ? { externalUrl: safeExternalUrl } : {}),
     width: meta.width ? Number(meta.width) : undefined,
     height: meta.height ? Number(meta.height) : undefined,
-    url: `/api/media/${encodeURIComponent(key)}`,
-    downloadUrl: `/api/media/${encodeURIComponent(key)}?download=1`,
+    url: safeExternalUrl || apiUrl,
+    downloadUrl: safeExternalUrl || `${apiUrl}?download=1`,
   };
 }
 
@@ -221,6 +241,66 @@ export async function putStoredMedia(
   throw new Error('未检测到 R2 (MEDIA_BUCKET) 或 KV (MEDIA_KV) 存储绑定。');
 }
 
+export async function putStoredLink(
+  env: Env,
+  key: string,
+  externalUrl: string,
+  meta: Record<string, string>
+): Promise<NormalizedMediaItem> {
+  if (!isSafeHttpUrl(externalUrl)) {
+    throw new Error('仅支持 http:// 或 https:// 开头的下载链接。');
+  }
+  const cleanUrl = externalUrl.trim();
+  let hostLabel = 'download-link';
+  try {
+    hostLabel = new URL(cleanUrl).hostname;
+  } catch {
+    hostLabel = 'download-link';
+  }
+  const fullMeta: Record<string, string> = {
+    ...meta,
+    originalName: meta.originalName || hostLabel,
+    externalUrl: cleanUrl,
+    size: '0',
+    contentType: 'text/uri-list',
+  };
+  const payload = JSON.stringify({
+    kind: 'link',
+    externalUrl: cleanUrl,
+    title: fullMeta.title || hostLabel,
+    category: fullMeta.category || '驱动链接',
+    caption: fullMeta.caption || '',
+    uploadedAt: fullMeta.uploadedAt,
+  });
+
+  if (env.MEDIA_BUCKET) {
+    await env.MEDIA_BUCKET.put(key, payload, {
+      httpMetadata: { contentType: 'application/json' },
+      customMetadata: fullMeta,
+    });
+    return buildMediaItem(
+      key,
+      fullMeta,
+      0,
+      'text/uri-list',
+      fullMeta.uploadedAt || new Date().toISOString()
+    );
+  }
+
+  if (env.MEDIA_KV) {
+    await env.MEDIA_KV.put(key, payload, { metadata: fullMeta });
+    return buildMediaItem(
+      key,
+      fullMeta,
+      0,
+      'text/uri-list',
+      fullMeta.uploadedAt || new Date().toISOString()
+    );
+  }
+
+  throw new Error('未检测到 R2 (MEDIA_BUCKET) 或 KV (MEDIA_KV) 存储绑定。');
+}
+
 export async function getStoredMedia(
   env: Env,
   key: string
@@ -229,11 +309,13 @@ export async function getStoredMedia(
   size: number;
   contentType: string;
   originalName: string;
+  externalUrl?: string;
   etag?: string;
 } | null> {
   if (env.MEDIA_BUCKET) {
     const object = await env.MEDIA_BUCKET.get(key);
     if (!object) return null;
+    const rawExt = object.customMetadata?.externalUrl;
     return {
       body: object.body,
       size: object.size,
@@ -242,6 +324,7 @@ export async function getStoredMedia(
         object.customMetadata?.contentType ||
         'application/octet-stream',
       originalName: sanitizeFilename(object.customMetadata?.originalName || key),
+      ...(isSafeHttpUrl(rawExt) ? { externalUrl: rawExt!.trim() } : {}),
       etag: object.httpEtag,
     };
   }
@@ -252,11 +335,13 @@ export async function getStoredMedia(
     });
     if (!result.value) return null;
     const meta = result.metadata || {};
+    const rawExt = meta.externalUrl;
     return {
       body: result.value,
       size: result.value.byteLength,
       contentType: meta.contentType || 'application/octet-stream',
       originalName: sanitizeFilename(meta.originalName || key),
+      ...(isSafeHttpUrl(rawExt) ? { externalUrl: rawExt!.trim() } : {}),
     };
   }
 
@@ -303,9 +388,12 @@ export async function getStoredMediaItem(
 export async function updateStoredMediaMeta(
   env: Env,
   key: string,
-  patch: { title?: string; category?: string; caption?: string }
+  patch: { title?: string; category?: string; caption?: string; externalUrl?: string }
 ): Promise<NormalizedMediaItem | null> {
   if (!isValidObjectKey(key)) return null;
+  if (patch.externalUrl !== undefined && !isSafeHttpUrl(patch.externalUrl)) {
+    return null;
+  }
 
   if (env.MEDIA_BUCKET) {
     const obj = await env.MEDIA_BUCKET.get(key);
@@ -316,6 +404,7 @@ export async function updateStoredMediaMeta(
       ...(patch.title !== undefined ? { title: patch.title } : {}),
       ...(patch.category !== undefined ? { category: patch.category } : {}),
       ...(patch.caption !== undefined ? { caption: patch.caption } : {}),
+      ...(patch.externalUrl !== undefined ? { externalUrl: patch.externalUrl.trim() } : {}),
     };
     const bytes = await obj.arrayBuffer();
     await env.MEDIA_BUCKET.put(key, bytes, {
@@ -342,6 +431,7 @@ export async function updateStoredMediaMeta(
       ...(patch.title !== undefined ? { title: patch.title } : {}),
       ...(patch.category !== undefined ? { category: patch.category } : {}),
       ...(patch.caption !== undefined ? { caption: patch.caption } : {}),
+      ...(patch.externalUrl !== undefined ? { externalUrl: patch.externalUrl.trim() } : {}),
     };
     await env.MEDIA_KV.put(key, res.value, { metadata: nextMeta });
     return buildMediaItem(
@@ -359,11 +449,15 @@ export async function updateStoredMediaMeta(
 export interface StoredBotAdminState {
   mode:
     | 'awaiting_upload'
+    | 'awaiting_link'
+    | 'awaiting_link_title'
+    | 'awaiting_edit_url'
     | 'awaiting_rename'
     | 'awaiting_caption'
     | 'awaiting_category'
     | 'awaiting_search';
   targetKey?: string;
+  pendingUrl?: string;
   backFilter?: string;
   backPage?: number;
   backCatHash?: string;

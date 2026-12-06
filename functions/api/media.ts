@@ -25,7 +25,7 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
   const listed = await listStoredMedia(env);
   let items = listed.items;
 
-  if (typeFilter === 'image' || typeFilter === 'file') {
+  if (typeFilter === 'image' || typeFilter === 'file' || typeFilter === 'link') {
     items = items.filter((item) => item.kind === typeFilter);
   }
 

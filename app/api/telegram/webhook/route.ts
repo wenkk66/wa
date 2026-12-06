@@ -9,6 +9,7 @@ import {
   parseTelegramAdminIds,
   readLocalBotAdminState,
   sanitizeFilename,
+  saveLinkResource,
   saveMediaObject,
   timingSafeEqualStr,
   updateMediaMeta,
@@ -105,6 +106,15 @@ export async function POST(req: NextRequest) {
         uploader: uploaderUsername,
         width,
         height,
+      }),
+    createLinkItem: async ({ externalUrl, title, category, caption, uploaderUsername }) =>
+      saveLinkResource({
+        externalUrl,
+        title,
+        category,
+        caption,
+        source: 'telegram',
+        uploader: uploaderUsername,
       }),
     getAdminState: async (adminId) => readLocalBotAdminState(adminId),
     setAdminState: async (adminId, state) => writeLocalBotAdminState(adminId, state),
